@@ -241,6 +241,21 @@ class Decide(unittest.TestCase):
             uk = next(x for x in r['scored'] if str(x['cand']['id']) == '2')
             self.assertIn('ACTLP1', uk['code_against'])
 
+    def test_a_download_entry_in_your_files_codec(self):
+        # Brian Grainger - Benthic Ice Barrows (WD48): Discogs lists the download as MP3, FLAC and
+        # ALAC; the files are one of them (here WAV, as the test's files are)
+        album = self._copy('Nightfall (1987) [WEB, Active, ACTLP 1]', log=False)
+        def download(rid, codec):
+            r = release(rid, 'ACTLP 1', fmt='File')
+            r['formats'][0]['descriptions'] = [codec, 'Album']
+            return r
+        http = FakeHttp([download(1, 'MP3'), download(2, 'WAV'), download(3, 'FLAC')])
+        r = self._decide(album, http)
+        self.assertEqual(str(r['best']['cand']['id']), '2', r['why'])
+        self.assertEqual(r['status'], 'auto', r['why'])
+        flac = next(x for x in r['scored'] if str(x['cand']['id']) == '3')
+        self.assertIn('FLAC', flac['codec_against'])
+
     def test_disc_id_on_one_other_musicbrainz_release_moves_your_files_there(self):
         # Picard matched the vinyl; your rip log's disc ID is on the CD's MusicBrainz release
         album = self._copy('Nightfall (1987)')
