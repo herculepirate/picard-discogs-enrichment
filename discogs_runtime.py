@@ -59,8 +59,10 @@ DEFAULTS: dict[str, Any] = {
     # your copy says of its pressing, and search and rank Discogs by it. See README.
     'folder_evidence': True,
     # When TagMender cannot prove which Discogs release your copy is, open the release picker
-    # (one album at a time, not modal) instead of leaving the album without Discogs data.
-    'picker_when_unsure': True,
+    # (one album at a time, not modal). Off (the default, 0.15.0: tag without intervention): the
+    # album gets every tag that is not the pressing's from the release of the album that fits it
+    # best, and discogs_pressing=unproven. (A new name: "picker_when_unsure" was on by default.)
+    'ask_when_unsure': False,
     # several pressings carry what your copy proves: apply the one TagMender scores clearly highest
     'pick_likely': True,
     # your disc ID is on one other MusicBrainz release than Picard matched: move the files there

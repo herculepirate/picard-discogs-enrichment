@@ -93,7 +93,7 @@ from .discogs_disc_dialog import CONFIDENT_DISC_SCORE, DiscMappingDialog, auto_m
 from .discogs_evidence import (album_location, contradicts_release, copy_evidence,
                                discid_verdict, evidence_summary, has_copy_evidence, match_facts,
                                mb_release_discids, read_copy, search_terms, with_matched_names)
-from .discogs_decide import decide, match_detail, musicbrainz_release_of, proof_rank, release_row, settled_without_scans
+from .discogs_decide import album_pick, decide, match_detail, musicbrainz_release_of, proof_rank, release_row, settled_without_scans
 from .discogs_decide import explain as explain_verdict
 from .discogs_http_bridge import PicardHttp, Worker
 from .discogs_ocr import merge_scans, scans_summary
@@ -724,6 +724,8 @@ def _apply_discogs_fields(metadata, discogs_fields: dict, disc_count: int = 1) -
         _clear_stale_discogs_tags(metadata)
         return
     boxset = is_probable_boxset(metadata.getall('album'), discogs_fields.get('album'), disc_count)
+    if 'discogs_pressing' not in discogs_fields and metadata.getall('discogs_pressing'):
+        del metadata['discogs_pressing']             # (a pressing applied now: no longer unproven)
     for field, value in discogs_fields.items():
         if is_supplementary_field(field):
             metadata[field] = value
@@ -831,7 +833,7 @@ def process_album(api, album, metadata, release) -> None:
     # What your copy says of its pressing (discogs_evidence), read from the album folder on a
     # worker thread before anything is searched. Stays None when the folder is not read.
     state = {'ev': None, 'early': None, 'kind': ('', ''), 'decided': False,
-             'wide': False, 'mb_foreign': False}
+             'wide': False, 'mb_foreign': False, 'unproven': False}
     # which database decides first: "Discogs preferred" (and Discogs only) - Discogs, from your
     # copy, MusicBrainz breaking ties and filling what Discogs did not write; the others -
     # the MusicBrainz release Picard matched, Discogs filling (discogs_decide.decide's FIRST)
@@ -849,6 +851,8 @@ def process_album(api, album, metadata, release) -> None:
         if state['wide']:
             # another pressing than yours: only what it tells of the album
             fields = album_wide_only(fields)
+        if state.get('unproven'):
+            fields['discogs_pressing'] = 'unproven'     # (found later by it; Search Discogs\u2026 chooses)
         # one album of several on the release ("Beginnings / Tomorrow", a two-on-one CD): only
         # the pressing is written, the album stays the one Picard matched
         part_of = holds_more_than_album(release_data, metadata.get('album') or '',
@@ -1150,11 +1154,13 @@ def process_album(api, album, metadata, release) -> None:
             return v
 
         # fast: what your copy says without its scans (rip log, disc ID, cue, folder name, tags,
-        # notes). The strongest proof - your exact disc ID - settles it now; the scans (minutes
-        # the first time) are read only when it does not
+        # notes), for a folder with no scans of the physical copy: the strongest proof - your
+        # exact disc ID - settles it now. A folder with such scans has them read first, always
         quick_merged = merge_scans(quick, loc['album_dir'], None)
         quick_ev = copy_evidence(quick)
-        if has_copy_evidence(quick_ev):
+        # (scans of the physical copy are always read first: what they show decides)
+        scanned_copy = want_ocr and bool(quick_ev.get('physical'))
+        if has_copy_evidence(quick_ev) and not scanned_copy:
             busy.stage('choosing the pressing')
             verdict = _decide(quick, quick_merged)
             if settled_without_scans(verdict):
@@ -1241,23 +1247,31 @@ def process_album(api, album, metadata, release) -> None:
             plugin_log.decision(op, 'the MusicBrainz release Picard matched is another pressing than yours: '
                                     'it fills only what is true of the album, none of its pressing details')
 
-    def _album_only(verdict):
-        """Discogs first, and Discogs lists no pressing your copy can be: what its master tells of
-        the album (genre, style, original year), from the release of the album TagMender scores
-        highest; MusicBrainz's pressing details go when that release is not yours."""
-        plugin_log.decision(op, f'{verdict["why"][0]}: no Discogs pressing for your copy')
+    def _album_only(verdict, why=None):
+        """No pressing your copy can be is proven - none fits it (ruled out), or nothing tells the
+        pressings apart: every tag that is not the pressing's is written all the same (credits,
+        performers, producer, engineers, genres, styles, master, original year), from the
+        Discogs release of the album that fits your files best - nothing of your copy against
+        it first, then TagMender's confidence - and discogs_pressing=unproven. MusicBrainz's
+        pressing details go when they are not yours. Nothing waits for you (0.15.0)."""
+        plugin_log.decision(op, f'{why or verdict["why"][0]}: no Discogs pressing proven for your copy')
+        if first == 'mb' and state['early'] and not verdict.get('ruled_out'):
+            plugin_log.decision(op, f'Discogs release {state["early"]} stays: MusicBrainz links it to the '
+                                    f'release Picard matched, and MusicBrainz is preferred')
+            return
         if _mb_not_yours():
             state['mb_foreign'] = True
             _drop_mb_pressing(album, metadata, op, set(), state['kind'])
-        album_cands = sorted((x for x in verdict.get('scored') or () if x.get('tracks_ok')
-                              and (x.get('confidence') or 0) >= 50),
-                             key=lambda x: -(x.get('confidence') or 0))
-        if not album_cands:
+        pick = album_pick(verdict)
+        if pick is None:
+            plugin_log.decision(op, 'no Discogs release of the album fits your files: no Discogs data')
             return
-        rid = album_cands[0]['cand'].get('id')
+        rid = pick['cand'].get('id')
         state['wide'] = True
-        _apply(rid, f'Discogs release {rid} is the album, not your pressing: only what is true of the '
-                    f'album is written (genre, style, master, original year)', True)
+        state['unproven'] = True
+        _apply(rid, f'Discogs release {rid} is the album, its pressing not proven yours: every tag that is '
+                    f'not the pressing\'s is written (credits, genres, styles, master, original year), '
+                    f'discogs_pressing=unproven', True)
 
     def _done(result=None, error=None):
         try:
@@ -1345,11 +1359,8 @@ def process_album(api, album, metadata, release) -> None:
                 _apply(rid, f'Discogs release {rid}: you chose it for this folder\'s other album', True)
             elif status in ('review', 'move'):
                 _review(verdict, http, loc)
-            elif verdict.get('ruled_out') and first == 'discogs':
-                _album_only(verdict)
             elif verdict.get('ruled_out'):
-                plugin_log.decision(op, f'{verdict["why"][0]}: no Discogs data for this album '
-                                        f'(Search Discogs\u2026 to choose one anyway)')
+                _album_only(verdict)
             else:
                 plugin_log.decision(op, 'TagMender found no Discogs release; trying the plain search')
                 _start()
@@ -1358,9 +1369,8 @@ def process_album(api, album, metadata, release) -> None:
 
     def _review(verdict, http, result_loc=None):
         why = '; '.join(verdict.get('why') or ()) or 'nothing proves one pressing'
-        if not settings['picker_when_unsure']:
-            plugin_log.decision(op, f'not sure which pressing ({why}); not tagging automatically '
-                                    f'(use Search Discogs\u2026 to choose)')
+        if not settings['ask_when_unsure']:
+            _album_only(verdict, f'not sure which pressing ({why})')
             return
         scored = sorted(verdict.get('scored') or (), key=lambda x: -(x.get('confidence') or 0))
         rows, details = [], []
@@ -2063,14 +2073,17 @@ class DiscogsOptionsPage(OptionsPage):
             'made from. Discogs is searched by these first and its releases ranked against\n'
             'them, and a Discogs release MusicBrainz links to is not applied when your\n'
             'copy\'s barcode is not on it. Nothing in the folder is changed.')
-        self.picker_when_unsure_checkbox = QtWidgets.QCheckBox(
+        self.ask_when_unsure_checkbox = QtWidgets.QCheckBox(
             'Ask me when the pressing is not proven', self)
-        self.picker_when_unsure_checkbox.setToolTip(
-            'A Discogs release is applied on its own only when your copy proves it (its barcode,\n'
+        self.ask_when_unsure_checkbox.setToolTip(
+            'A Discogs release is applied whole only when your copy proves it (its barcode,\n'
             'disc ID or catalogue number), when MusicBrainz links it, or when it carries the\n'
             'barcode of the MusicBrainz release Picard matched - and nothing of your copy is\n'
-            'against it. Otherwise this opens the release picker, one album at a time; without it\n'
-            'the album gets no Discogs data until you use Search Discogs\u2026')
+            'against it. Otherwise, with this on, the release picker opens, one album at a time.\n'
+            'Off (the default): nothing waits for you - the album gets every tag that is not the\n'
+            'pressing\'s (credits, performers, producer, engineers, genres, styles, master, original\n'
+            'year) from the Discogs release of the album that fits your files best, and\n'
+            'discogs_pressing=unproven; Search Discogs\u2026 chooses the pressing later.')
         self.pick_likely_checkbox = QtWidgets.QCheckBox(
             'When several pressings share my proof, take the most likely', self)
         self.pick_likely_checkbox.setToolTip(
@@ -2099,7 +2112,7 @@ class DiscogsOptionsPage(OptionsPage):
         for box in (self.reverse_match_checkbox, self.skip_preview_checkbox,
                     self.auto_disc_map_checkbox, self.use_cache_checkbox,
                     self.split_collab_checkbox, self.folder_evidence_checkbox,
-                    self.picker_when_unsure_checkbox, self.pick_likely_checkbox,
+                    self.ask_when_unsure_checkbox, self.pick_likely_checkbox,
                     self.move_to_discid_checkbox, self.ocr_scans_checkbox):
             layout.addWidget(box)
 
@@ -2391,7 +2404,7 @@ class DiscogsOptionsPage(OptionsPage):
         self.use_cache_checkbox.setChecked(True)
         self.split_collab_checkbox.setChecked(True)
         self.folder_evidence_checkbox.setChecked(True)
-        self.picker_when_unsure_checkbox.setChecked(True)
+        self.ask_when_unsure_checkbox.setChecked(False)
         self.ocr_scans_checkbox.setChecked(True)
         self.pick_likely_checkbox.setChecked(True)
         self.move_to_discid_checkbox.setChecked(True)
@@ -2450,7 +2463,7 @@ class DiscogsOptionsPage(OptionsPage):
         self.use_cache_checkbox.setChecked(bool(s['use_cache']))
         self.split_collab_checkbox.setChecked(bool(s['split_collaborations']))
         self.folder_evidence_checkbox.setChecked(bool(s['folder_evidence']))
-        self.picker_when_unsure_checkbox.setChecked(bool(s['picker_when_unsure']))
+        self.ask_when_unsure_checkbox.setChecked(bool(s['ask_when_unsure']))
         self.ocr_scans_checkbox.setChecked(bool(s['ocr_scans']))
         self.pick_likely_checkbox.setChecked(bool(s['pick_likely']))
         self.move_to_discid_checkbox.setChecked(bool(s['move_to_discid_release']))
@@ -2512,7 +2525,7 @@ class DiscogsOptionsPage(OptionsPage):
         s['use_cache'] = self.use_cache_checkbox.isChecked()
         s['split_collaborations'] = self.split_collab_checkbox.isChecked()
         s['folder_evidence'] = self.folder_evidence_checkbox.isChecked()
-        s['picker_when_unsure'] = self.picker_when_unsure_checkbox.isChecked()
+        s['ask_when_unsure'] = self.ask_when_unsure_checkbox.isChecked()
         s['ocr_scans'] = self.ocr_scans_checkbox.isChecked()
         s['pick_likely'] = self.pick_likely_checkbox.isChecked()
         s['move_to_discid_release'] = self.move_to_discid_checkbox.isChecked()

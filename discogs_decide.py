@@ -110,12 +110,11 @@ def _disc_ids(album: dict, http, mb_release_id: str, mb_discids: set, linked: li
 
 def other_product(s: dict | None) -> bool:
     """Your copy shows it is another product: a barcode that differs (TagMender's "conflict"),
-    a catalogue number another candidate carries (mark_code_against), or a download's entry in
-    another codec than your files' (mark_codec_against). Whatever else of your copy
+    or a catalogue number another candidate carries (mark_code_against). Whatever else of your copy
     it carries proves nothing then - a disc ID is the same on every pressing cut from one master
     (Yuka & Chronoship - Ship: your disc ID on the UK CD, your barcode and number on the
     Japanese)."""
-    return bool(s and (s.get('conflict') or s.get('code_against') or s.get('codec_against')))
+    return bool(s and (s.get('conflict') or s.get('code_against')))
 
 
 def proven_by_copy(s: dict) -> bool:
@@ -422,11 +421,12 @@ def proof_first(scored: list, cfg: dict, held=(), album: dict | None = None) -> 
     return None
 
 
-def only_clean_proof(scored: list, cfg: dict, held=()) -> dict | None:
+def only_clean_proof(scored: list, cfg: dict, held=(), linked=(), http=None, album=None) -> dict | None:
     """Of the candidates carrying your copy's strongest proof, the one nothing of your copy is
     against, when every other is ruled out by something of your copy (Brian Grainger - Benthic
     Ice Barrows: WD48 in the folder name, on the MP3, FLAC and ALAC entries of the download;
-    your files are FLAC - the MP3 is lossy, the ALAC another codec). None otherwise."""
+    your files are lossless - the MP3 is not), or, when several are left and all are lossless
+    entries of one download, the one lossless_twin takes. None otherwise."""
     proven = [x for x in scored if proven_by_copy(x) and x.get('tracks_ok')]
     if not proven:
         return None
@@ -434,9 +434,14 @@ def only_clean_proof(scored: list, cfg: dict, held=()) -> dict | None:
     tied = [x for x in proven if proof_rank(x) == top]
     clean = [x for x in tied if not x.get('clues_against') and not x.get('conflict')
              and not mc._ruled_out_by_copy(x)]
-    if len(tied) < 2 or len(clean) != 1:
+    if len(clean) > 1:
+        x = lossless_twin(clean, linked, http, album)
+        if x is None:
+            return None
+    elif len(tied) < 2 or len(clean) != 1:
         return None
-    x = clean[0]
+    else:
+        x = clean[0]
     if (str(x['cand'].get('id')) in held or (x.get('artist_sim') or 0) < cfg['auto_min_artist']
             or (x.get('title_sim') or 0) < cfg['auto_min_title']):
         return None
@@ -508,11 +513,16 @@ def codeless_pick(scored: list, album: dict, cfg: dict) -> dict | None:
     return bare[0]
 
 
-def settled_without_scans(verdict: dict | None) -> bool:
-    """A verdict nothing on the scans could change: your files belong to another MusicBrainz
-    release (your disc ID is on it), or your exact disc ID proves the pressing (TagMender's
-    strongest proof) - so the scans need not be read first."""
+def settled_without_scans(verdict: dict | None, scans: bool = False) -> bool:
+    """A verdict the scans need not be read for: your files belong to another MusicBrainz
+    release (your disc ID is on it), or your exact disc ID proves the pressing - and the folder
+    holds no scans of the physical copy (SCANS). Where it does, they are always read before
+    anything is decided: a disc ID is the same on every pressing cut from one master, and the
+    barcode, catalogue number and matrix on your scans are what tell them apart (Yuka &
+    Chronoship - Ship: your disc ID on the UK CD, the Japanese obi and matrix on your scans)."""
     v = verdict or {}
+    if scans:
+        return False
     return v.get('status') == 'move' or (v.get('status') == 'auto' and proof_rank(v.get('best')) == 3)
 
 
@@ -600,30 +610,52 @@ def mark_code_against(scored: list, album: dict) -> None:
         x['clues_against'] = list(x.get('clues_against') or ()) + [what]
 
 
-def mark_codec_against(scored: list, album: dict) -> None:
-    """Of a download Discogs lists once per codec, the entries in another lossless codec than
-    your files', when one in your files' own codec fits them: another entry ("codec_against",
-    and in its clues_against). Brian Grainger - Benthic Ice Barrows (WD48): Discogs 21513970
-    MP3, 29312128 FLAC, 26025694 ALAC; your files are FLAC - 29312128 is yours. (An MP3-only
-    entry is against lossless files already: TagMender's own clue.)"""
-    mine = set((album.get('audio') or {}).get('codecs') or ())
-    if not mine:
-        return
-    def download(x):
-        return set((x.get('cand') or {}).get('formats') or ()) == {'digital'}
-    like = [x for x in scored if download(x) and x.get('codec_like_files') and x.get('tracks_ok')
-            and not x.get('conflict') and not x.get('code_against')]
-    if not like:
-        return
-    ids = ', '.join(str((x.get('cand') or {}).get('id')) for x in like)
-    for x in scored:
-        theirs = set((x.get('cand') or {}).get('file_codecs') or ()) & mc.LOSSLESS_CODECS
-        if x in like or not download(x) or not theirs or theirs & mine or x.get('codec_against'):
-            continue
-        what = (f'your files are {"/".join(sorted(mine)).upper()}, sold as Discogs {ids}; this entry of '
-                f'the download is {"/".join(sorted(theirs)).upper()}')
-        x['codec_against'] = what
-        x['clues_against'] = list(x.get('clues_against') or ()) + [what]
+def album_pick(verdict: dict | None) -> dict | None:
+    """The Discogs release of the album an unproven album is filled from (every tag that is not
+    the pressing's): one whose tracks fit your files, TagMender at least ALBUM_MIN_CONFIDENCE
+    sure it is the album - nothing of your copy against it first, then the most confident."""
+    cands = [x for x in (verdict or {}).get('scored') or () if x.get('tracks_ok')
+             and (x.get('confidence') or 0) >= ALBUM_MIN_CONFIDENCE]
+    cands.sort(key=lambda x: (bool(x.get('clues_against') or x.get('conflict')), -(x.get('confidence') or 0)))
+    return cands[0] if cands else None
+
+
+def lossless_entry(x: dict | None) -> bool:
+    """A download's entry sold in a lossless codec (FLAC, ALAC, WAV, AIFF ...)."""
+    c = (x or {}).get('cand') or {}
+    return set(c.get('formats') or ()) == {'digital'} and bool(set(c.get('file_codecs') or ()) & mc.LOSSLESS_CODECS)
+
+
+_HIRES_TEXT = re.compile(r'\b(?:24|32)[- ]?bit\b|\b(?:88[.,]2|96|176[.,]4|192|352[.,]8|384)\s*khz', re.I)
+
+
+def _says_hires(http, x) -> bool:
+    """The entry's own format text names a hi-res resolution ("24-bit, 88.2 kHz")."""
+    det = _details(http, (x.get('cand') or {}).get('id')) if http is not None else None
+    text = ' '.join(str(f.get('text') or '') for f in (det or {}).get('formats') or () if isinstance(f, dict))
+    return bool(_HIRES_TEXT.search(text))
+
+
+def lossless_twin(tied: list, linked=(), http=None, album: dict | None = None) -> dict | None:
+    """Of pressings your copy proves equally and nothing of your copy is against, all of them
+    lossless entries of one download (as many tracks, the same numbers): one, as all lossless
+    files are the same - the entry of your files' resolution (hi-res files: the one its format
+    text says is "24-bit, 88.2 kHz"; CD-quality files: one that says no hi-res), then the one in
+    your files' own codec, else the one MusicBrainz links, else Discogs' first (lowest id).
+    Aaron Parks - Arborescence (HDTracks 24/88.2): ECM 2338 as FLAC 6890998 and as FLAC
+    "24-bit, 88.2 kHz" 6710328. Brian Grainger - Benthic Ice Barrows: WD48 as FLAC
+    29312128 and ALAC 26025694 (and MP3 21513970, lossy: against FLAC files)."""
+    if len(tied) < 2 or not all(lossless_entry(x) for x in tied):
+        return None
+    if len({len((x.get('cand') or {}).get('tracks') or ()) for x in tied}) != 1:
+        return None
+    linked = {str(i) for i in linked or ()}
+    hires = bool(((album or {}).get('audio') or {}).get('hires'))
+    def key(x):
+        rid = str((x.get('cand') or {}).get('id') or '')
+        return (_says_hires(http, x) != hires, not x.get('codec_like_files'), rid not in linked,
+                int(rid) if rid.isdigit() else 10 ** 12)
+    return sorted(tied, key=key)[0]
 
 
 _KIND_NAMES = {'vinyl': 'a vinyl rip', 'cassette': 'a tape rip', 'cd': 'a CD rip', 'digital': 'a download'}
@@ -740,7 +772,6 @@ def _decide(album: dict, http, dm, *, mb_release_id: str = '', mb_discids=(), li
     scored = mc.code_twins(album, [mc.score_candidate(album, c, cfg, ocr_text) for c in cands], cfg, ocr_text)
     mark_kind_against(scored, kind)
     mark_code_against(scored, album)
-    mark_codec_against(scored, album)
     res = mc.classify(scored, cfg)
     # TagMender's R9 against Discogs' whole list: a bootleg your copy proves is yours when no
     # official release carries that proof (classify alone never takes one)
@@ -802,13 +833,18 @@ def _decide(album: dict, http, dm, *, mb_release_id: str = '', mb_discids=(), li
                              f'your copy is against it (TagMender\'s confidence {lone_proof.get("confidence", 0):.0f}%)')
         return out
 
-    lone_clean = only_clean_proof(scored, cfg, held)
+    lone_clean = only_clean_proof(scored, cfg, held, linked, http, album)
     if lone_clean is not None:
         out.update(status='auto', best=lone_clean)
         others = [str(x['cand'].get('id')) for x in scored if x is not lone_clean
                   and proven_by_copy(x) and proof_rank(x) == proof_rank(lone_clean)]
         out['why'].insert(0, f'only this pressing carries what your copy proves with nothing of your copy '
-                             f'against it; {", ".join(others)} carry it too, but your copy rules them out')
+                             f'against it; {", ".join(others)} carry it too, but your copy rules them out'
+                             if not lossless_entry(lone_clean) or not [
+                                 x for x in scored if x is not lone_clean and lossless_entry(x)
+                                 and not x.get('clues_against') and proven_by_copy(x)] else
+                             f'one lossless entry of the download, as all lossless files are the same '
+                             f'(also: {", ".join(others)})')
         return out
 
     def clean(x):

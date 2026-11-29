@@ -70,6 +70,26 @@ class Order(unittest.TestCase):
                 self.assertEqual(str(r['best']['cand']['id']), '2', (first, r['why']))
 
 
+class AlbumPick(unittest.TestCase):
+    """Nothing waits for you: an unproven album is filled from the release of the album that
+    fits your files best (every tag that is not the pressing's)."""
+
+    def _x(self, rid, conf, ok=True, against=()):
+        return {'cand': {'id': rid}, 'confidence': conf, 'tracks_ok': ok, 'clues_against': list(against)}
+
+    def test_clean_first_then_confidence(self):
+        v = {'scored': [self._x(1, 95, against=['another country']), self._x(2, 80), self._x(3, 85),
+                        self._x(4, 99, ok=False), self._x(5, 40)]}
+        self.assertEqual(dd.album_pick(v)['cand']['id'], 3)
+
+    def test_ruled_out_all_still_the_album(self):
+        v = {'scored': [self._x(1, 70, against=['a cassette']), self._x(2, 90, against=['an LP'])]}
+        self.assertEqual(dd.album_pick(v)['cand']['id'], 2)
+
+    def test_nothing_fits(self):
+        self.assertIsNone(dd.album_pick({'scored': [self._x(1, 99, ok=False), self._x(2, 30)]}))
+
+
 class SamePressing(unittest.TestCase):
     def _s(self, rid, barcodes=(), catnos=()):
         return {'cand': {'id': rid, 'barcodes': list(barcodes), 'catnos': list(catnos)}}

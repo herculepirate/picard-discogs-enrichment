@@ -130,7 +130,8 @@ folder and scans can take minutes. While it does:
   asking Discogs. It disappears when every album is done;
 - **the album's row** shows **⏳ Discogs…** after its title until its tags are
   written, and **⚠ choose the Discogs pressing** while the picker waits for
-  you to choose.
+  you to choose (only when you turned on "Ask me when the pressing is not
+  proven").
 
 Save an album once its marker is gone: saved earlier, it is changed again
 when the Discogs tags arrive, and needs saving again.
@@ -160,13 +161,14 @@ in exactly what gets overwritten:
    format your copy is not is out), catalogue number, year, country, track lengths. One clearly
    first (90% and 8 points ahead) is applied.
 4. A tie is broken by MusicBrainz: the Discogs release it links, else the one carrying its
-   barcode or catalogue number. Still tied: the most likely, or the picker.
+   barcode or catalogue number. Still tied: the most likely; else the album's tags without the
+   pressing's (below).
 5. MusicBrainz fills what Discogs did not write. When the release Picard matched is another
    pressing (it links another, its barcode or catalogue number differ, or it is another format
    than your copy), only what is true of the album: titles, names, IDs, credits - not its media,
    catalogue number, label, barcode, country or release date.
-6. Discogs lists no pressing your copy can be: the album's genre, style, master and original
-   year from Discogs, nothing of a pressing.
+6. Discogs lists no pressing your copy can be, or none is proven: everything that is not the
+   pressing's, nothing of a pressing (see **Nothing waits for you** below).
 
 **MusicBrainz preferred** (and Keep both, MusicBrainz only):
 
@@ -179,6 +181,11 @@ in exactly what gets overwritten:
 
 In both, **Media follows your copy**: a download matched to the only release, a cassette, gets
 *Digital Media*; a vinyl rip matched to the CD gets *Vinyl*.
+
+**Media is the medium only**, as Picard writes MusicBrainz's: `CD`, `2×CD`, `CD + DVD`,
+`Hybrid SACD`, `Digital Media`, `3×Vinyl` - never Discogs' descriptions joined to it (`CD, Album`).
+Those go in **discogs_format_descriptions**, one value each (`Album`, `Remastered`, `Deluxe
+Edition`, `Box Set`), and still name the edition (*Deluxe Edition*, *Reissue*).
 
 Single-valued fields — album, artist, albumartist, date, barcode, country,
 media, disc numbers and the sort fields — never become multi-valued, in any
@@ -323,6 +330,7 @@ album's own folder, using TagMender's readers (see [Development](#development)):
 | Rip logs (EAC, XLD) and cue sheets | The disc's table of contents and so its MusicBrainz disc ID, only when it fits your files to the sector; the year it was ripped; catalogue numbers in the paths the ripper wrote to |
 | `CDTOC` tags, and lossless files that are whole CD sectors | The disc ID, rebuilt from the files' own lengths |
 | Notes (`.txt`, `.nfo`), saved pages | Catalogue numbers and barcodes the ripper typed (searched, never proof) |
+| SACD extraction reports (sacd_extract's log or `Disc_summary.txt`, also in each disc's folder `Disc 01/`) | The number read off the disc itself ("Disc Catalog Number: TWSA-1069"): your copy's own |
 | Scans (`.jpg`, `.png` … in the folder and its subfolders) | Barcodes decoded off the back or a sticker (proof); the page text: catalogue numbers, labels, "Made in", matrix codes on the disc ring; the barcode's digit band read alone when it will not decode. Needs [OCR](#reading-your-scans-ocr) |
 | PDF booklets | Their text (OCR'd when a page has none of its own) |
 | Your files' tags | A barcode and catalogue number, unless another tagger wrote them (the files carry release IDs): those came *from* a release and prove nothing |
@@ -383,11 +391,14 @@ What it does with them, when your copy says anything of its pressing:
    on its SACD layers, a 16/44.1 rip on its CD layers (TagMender's MED-22).
    When a disc does not fit that way, Picard's own matching places them.
 
-   **Fast first.** Your copy is first decided from what costs no OCR: the rip
-   log, disc ID, cue sheet, folder name, tags and notes. When that already
-   settles it by the strongest proof — your exact disc ID, or your disc ID on
-   another MusicBrainz release than Picard matched — it is acted on at once,
-   and the scans (minutes the first time) are not read.
+   **Scans first.** A folder with scans of the physical copy (a back cover,
+   tray, disc, obi, booklet) always has them read before anything is decided:
+   a disc ID is the same on every pressing cut from one master, and the
+   barcode, catalogue number and matrix on your scans are what tell them apart
+   (Yuka & Chronoship - *Ship*: your disc ID on the UK CD, the Japanese obi
+   and matrix on your scans). Only a folder without such scans is decided from
+   what costs no OCR - the rip log, disc ID, cue sheet, folder name, tags and
+   notes - at once, when your exact disc ID proves the pressing.
 
    **Read again, harder.** When the first reading leaves the pressing
    undecided, the scans — and the cover art embedded in your files — are read
@@ -395,9 +406,24 @@ What it does with them, when your copy says anything of its pressing:
    enlarged and thresholded, the barcode's digits even when your tags carry
    one. Then it is decided again.
 
-   **Nothing your copy can be.** When every Discogs entry is one your copy
-   rules out (only an MP3 download, for a CD rip), the album gets no Discogs
-   data and no picker opens.
+   **A download's entries.** Discogs often lists one download once per
+   format (MP3, FLAC, ALAC). An MP3-only entry is not your lossless files; of
+   the lossless entries, all lossless files count the same: the one in your
+   files' own format, else the one MusicBrainz links, else Discogs' first.
+
+   **Nothing waits for you.** When no pressing is proven - every Discogs entry
+   is one your copy rules out (only an MP3 download, for a CD rip), or nothing
+   tells the pressings apart - the album still gets every tag that is not the
+   pressing's: credits, performers, producer, engineers, mixer, composer,
+   lyricist, genres, styles, the master and original year, from the Discogs
+   release of the album that fits your files best (every track; nothing of your
+   copy against it first, then TagMender's confidence). The pressing's own tags
+   - catalogue number, label, barcode, country, release date, the Discogs
+   release ID - are not written from it; MusicBrainz's stay unless your copy
+   says they are another pressing's, and Media is what your copy is. The album
+   gets **discogs_pressing=unproven**, so you can find such albums; **Search
+   Discogs…** chooses the pressing later, and takes the mark off. MusicBrainz's
+   credits and the web sources fill the rest.
 
    **One album of several on a release.** When the Discogs release holds more
    than the album Picard matched — a "two on one" CD (*Beginnings / Tomorrow*)
@@ -428,7 +454,8 @@ What it does with them, when your copy says anything of its pressing:
    against every pressing. Discogs' compound countries (*UK & Europe*) count as
    Europe.
 
-5. **Otherwise you choose.** The release picker opens with TagMender's
+5. **Otherwise, only if you ask for it.** With **"Ask me when the pressing is
+   not proven"** on (off by default since 0.15.0), the release picker opens with TagMender's
    candidates, best first — what your copy proves first (*Proven (disc ID)*,
    *Proven (barcode)*, *Proven (cat. no.)*), a pressing your copy is against
    last (*Doubtful*). It shows each release's **barcode**, and its **Search
@@ -436,12 +463,12 @@ What it does with them, when your copy says anything of its pressing:
    number, or artist and title words. Its Match column shows TagMender's confidence and
    every clue for and against (*"Proven: 100% | for: disc ID (track positions
    of the CD) matches; label Century Media, 77219-2 in the tags"*). Pickers
-   open one album at a time and do not block Picard. Turn this off with
-   **"Ask me when the pressing is not proven"**; the album then gets no Discogs
-   data until you use Search Discogs….
+   open one album at a time and do not block Picard. Off, nothing waits for
+   you (above).
 
 Your disc ID on a *different* MusicBrainz release than the one Picard matched
-always asks you: the MusicBrainz match and your copy disagree.
+moves the files there when it is one release; on several, the album is treated
+as unproven (or asks you, with the option on).
 
 When your copy says nothing of its pressing, the plugin behaves as before: the
 MusicBrainz link, or a search by MusicBrainz's barcode and catalogue number.

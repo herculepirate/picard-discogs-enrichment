@@ -775,13 +775,11 @@ def extract_discogs_fields(release: dict[str, Any]) -> dict[str, str | list[str]
             out['releasecountry'] = code
 
     if formats := release.get('formats'):
-        format_descriptions = []
-        for fmt in formats:
-            name = fmt.get('name', '')
-            descriptions = fmt.get('descriptions', [])
-            format_descriptions.append(', '.join(filter(None, [name, *descriptions])))
-        if format_descriptions:
-            out['media'] = '; '.join(format_descriptions)
+        media, descriptions = media_of_formats(formats)
+        if media:
+            out['media'] = media
+        if descriptions:
+            out['discogs_format_descriptions'] = descriptions
 
     if release_id := release.get('id'):
         out['discogs_release_id'] = str(release_id)
@@ -2362,6 +2360,41 @@ ALBUM_WIDE_DISCOGS = frozenset({'discogs_master_id', 'discogs_style', 'discogs_g
 MB_PRESSING_TAGS = ('media', 'catalognumber', 'label', 'barcode', 'releasecountry', 'date', 'asin')
 # what your copy was made from (discogs_kind) as MusicBrainz's media name
 MEDIA_OF_KIND = {'digital': 'Digital Media', 'vinyl': 'Vinyl', 'cassette': 'Cassette', 'cd': 'CD'}
+
+
+# Discogs' format names as MusicBrainz names the medium (Picard's media tag)
+_MEDIUM_NAMES = {'file': 'Digital Media', 'cdr': 'CD-R', 'dvdr': 'DVD-R', 'blu-ray-r': 'Blu-ray-R',
+                 'minidisc': 'MiniDisc', 'dvd': 'DVD', 'cd': 'CD', 'vinyl': 'Vinyl', 'cassette': 'Cassette'}
+# Discogs format names that are no medium: what holds the media, or "every medium" of a set
+_NO_MEDIUM = {'box set', 'all media'}
+
+
+def media_of_formats(formats) -> tuple[str, list[str]]:
+    """(the media as Picard writes MusicBrainz's - "CD", "2×CD", "CD + DVD", "Hybrid SACD",
+    "Digital Media" -, the descriptions each once: ["Album", "Remastered", "Deluxe Edition"]).
+    The medium tag is never Discogs' descriptions joined to it ("CD, Album"); they are a tag of
+    their own, one value each."""
+    media, descriptions = [], []
+    for fmt in formats or ():
+        if not isinstance(fmt, dict):
+            continue
+        name = str(fmt.get('name') or '').strip()
+        descs = [str(d).strip() for d in _as_list(fmt.get('descriptions')) if str(d).strip()]
+        for d in descs + ([name] if name.casefold() in _NO_MEDIUM else []):
+            if d.casefold() not in {x.casefold() for x in descriptions}:
+                descriptions.append(d)
+        if not name or name.casefold() in _NO_MEDIUM:
+            continue
+        medium = _MEDIUM_NAMES.get(name.casefold(), name)
+        if name.casefold() == 'sacd' and any(d.casefold() == 'hybrid' for d in descs):
+            medium = 'Hybrid SACD'
+        try:
+            qty = int(str(fmt.get('qty') or '1').strip() or 1)
+        except ValueError:
+            qty = 1
+        # (a download's "qty" counts its files, not media)
+        media.append(f'{qty}\u00d7{medium}' if qty > 1 and medium != 'Digital Media' else medium)
+    return ' + '.join(media), descriptions
 
 
 def album_wide_only(fields: dict) -> dict:

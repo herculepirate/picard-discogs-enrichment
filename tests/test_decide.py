@@ -253,8 +253,16 @@ class Decide(unittest.TestCase):
         r = self._decide(album, http)
         self.assertEqual(str(r['best']['cand']['id']), '2', r['why'])
         self.assertEqual(r['status'], 'auto', r['why'])
-        flac = next(x for x in r['scored'] if str(x['cand']['id']) == '3')
-        self.assertIn('FLAC', flac['codec_against'])
+        # all lossless files are the same: without your own codec, the first lossless entry
+        http = FakeHttp([download(5, 'MP3'), download(7, 'ALAC'), download(6, 'FLAC')])
+        r = self._decide(album, http)
+        self.assertEqual((r['status'], str(r['best']['cand']['id'])), ('auto', '6'), r['why'])
+        self.assertIn('lossless', r['why'][0])
+        # your files' resolution first: CD-quality files, not the "24-bit, 96 kHz" entry
+        hires = download(6, 'FLAC')
+        hires['formats'][0]['text'] = '24-bit, 96 kHz'
+        r = self._decide(album, FakeHttp([download(5, 'MP3'), download(7, 'ALAC'), hires]))
+        self.assertEqual((r['status'], str(r['best']['cand']['id'])), ('auto', '7'), r['why'])
 
     def test_disc_id_on_one_other_musicbrainz_release_moves_your_files_there(self):
         # Picard matched the vinyl; your rip log's disc ID is on the CD's MusicBrainz release

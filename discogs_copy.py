@@ -106,6 +106,11 @@ def edition_tags(m, hd: bool = False) -> dict:
         v = _get(m, key)
         if v:
             t[key] = v
+    # Discogs' format descriptions ("Deluxe Edition", "Reissue", "Unofficial Release") read with
+    # the medium, as TagMender reads Discogs' "CD, Album, Deluxe Edition" (not written so)
+    descriptions = _get(m, 'discogs_format_descriptions')
+    if descriptions and t.get('media'):
+        t['media'] = [', '.join([t['media'][0], *descriptions])] + t['media'][1:]
     comment = _get(m, '~releasecomment') or _get(m, 'releasecomment')
     if comment:
         t['releasecomment'] = comment
@@ -157,7 +162,7 @@ def compilation_tags(m, path: str, p: dict, grouping_free: bool = False) -> dict
                                  'grouping')}
     if grouping_free:
         t['grouping'] = []
-    if any('compilation' in x.casefold() for x in _get(m, 'media')):
+    if any('compilation' in x.casefold() for x in _get(m, 'media') + _get(m, 'discogs_format_descriptions')):
         t[comp.HIDDEN_COMPILATION] = ['1']
     va = comp.is_various(t)
     single = p['comp_single_artist'] and not va and comp.is_single_compilation(t)
