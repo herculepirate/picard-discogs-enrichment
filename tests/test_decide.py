@@ -275,14 +275,31 @@ class Decide(unittest.TestCase):
         self.assertEqual(r['status'], 'move', r['why'])
         self.assertEqual(r['move_to'], 'mbid-other')
 
-    def test_disc_id_on_several_other_musicbrainz_releases_asks_you(self):
+    def test_disc_id_on_several_other_musicbrainz_releases_never_asks(self):
+        # which of them is yours cannot be told: what your copy proves on Discogs decides
         album = self._copy('Nightfall (1987)')
         did = tr.mb_discid(album['tocs'][1])
         http = FakeHttp([release(1, 'ACTLP 1')], discids={did: ['mbid-a', 'mbid-b']},
                         mb_links={'mbid-a': ['1']})
         r = self._decide(album, http, mb_release_id='mbid-matched', mb_discids=set(), linked=[])
         self.assertTrue(r['discid_on'].startswith('other:'), r['discid_on'])
-        self.assertEqual(r['status'], 'review')
+        self.assertNotIn(r['status'], ('review', 'move'), r['why'])
+        self.assertEqual(str(r['best']['cand']['id']), '1')
+
+    def test_two_cds_go_to_the_release_your_barcode_names(self):
+        # Yellowjackets - Mint Jam (2 CDs): both disc IDs on the 2001 and the 2002 MusicBrainz
+        # release; the barcode on your scans, 053361306526, is the 2002 one's
+        album = {'tocs': {1: 'toc-1', 2: 'toc-2'}, 'barcodes': ['053361306526'],
+                 'exact_toc_on': {'mb-2001': {'toc-1': {1}, 'toc-2': {2}},
+                                  'mb-2002': {'toc-1': {1}, 'toc-2': {2}},
+                                  'mb-single': {'toc-1': {1}}},
+                 'discid_mb': {'mb-2001': {'barcode': '680666600129', 'formats': ['CD', 'CD']},
+                               'mb-2002': {'barcode': '053361306526', 'formats': ['CD', 'CD']},
+                               'mb-single': {'barcode': '', 'formats': ['CD']}}}
+        whole = dd.whole_copy_releases(album, ['mb-2001', 'mb-2002', 'mb-single'])
+        self.assertEqual(whole, ['mb-2001', 'mb-2002'])        # (not the one with disc 1 only)
+        self.assertEqual(dd.pick_discid_release(album, whole, None, False)[0], 'mb-2002')
+        self.assertEqual(dd.whole_copy_releases(album, ['mb-single']), [])
 
     def test_nothing_found(self):
         album = self._copy('Nightfall (1987)', log=False)

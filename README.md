@@ -376,7 +376,12 @@ What it does with them, when your copy says anything of its pressing:
    whose barcode is yours, or whose catalogue number is printed on your scans,
    is taken; failing that (under **"…take the most likely"**) the one CD among
    them with the matched release's catalogue number (PEL 350 → *PEL 350CD*, not
-   *PEL 349*). Otherwise, or for a copy of more than one disc, you are asked. Turn off with **"Move my
+   *PEL 349*). A copy of several discs goes only to a release that has every
+   one of your disc IDs, each on a medium of its own (*Yellowjackets — Mint
+   Jam*, 2 CDs: both disc IDs are on the 2001 and the 2002 release; your
+   scans' barcode 053361306526 is the 2002 one's). When none of them can be
+   told apart you are never asked: what your copy proves on Discogs decides,
+   as it would with no disc ID. Turn off with **"Move my
    files to the MusicBrainz release my disc ID is on"**.
 
    **The MusicBrainz release of your pressing.** When your copy proves a

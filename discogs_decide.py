@@ -343,6 +343,24 @@ def pick_discid_release(album: dict, others: list, mb_facts: dict | None, likely
     return None, ''
 
 
+def whole_copy_releases(album: dict, others: list) -> list:
+    """The MusicBrainz releases among OTHERS that are your whole copy: one disc, any of them;
+    several discs (Yellowjackets - Mint Jam, 2 CDs), each of your discs' IDs on a medium of its
+    own, and as many media as your copy has discs - not a release that has only one of them."""
+    tocs = album.get('tocs') or {}
+    if len(tocs) <= 1:
+        return list(others)
+    on, info = album.get('exact_toc_on') or {}, album.get('discid_mb') or {}
+    out = []
+    for m in others:
+        hit = on.get(m) or {}
+        media = set().union(*hit.values()) if hit else set()
+        if all(hit.get(t) for t in tocs.values()) and len(media) >= len(tocs) \
+                and len((info.get(m) or {}).get('formats') or ()) == len(tocs):
+            out.append(m)
+    return out
+
+
 def none_is_yours(album: dict, others: list) -> bool:
     """Your disc ID is on several MusicBrainz releases, and your barcode - read off your copy -
     is on none of them, each listing another: your pressing is not among them, only cut from
@@ -793,16 +811,16 @@ def _decide(album: dict, http, dm, *, mb_release_id: str = '', mb_discids=(), li
         # one disc), that release is yours: "move" - the files go there, as Picard's own disc
         # lookup would put them; on several, you decide
         others = [x for x in discid_on[6:].split(',') if x]
-        if len(others) == 1 and len(album.get('tocs') or {}) == 1:
-            out.update(status='move', move_to=others[0])
-            out['why'].insert(0, f'your disc ID is on MusicBrainz release {others[0]}, not the one '
+        whole = whole_copy_releases(album, others)
+        if len(whole) == 1:
+            out.update(status='move', move_to=whole[0])
+            out['why'].insert(0, f'your disc ID is on MusicBrainz release {whole[0]}, not the one '
                                  f'Picard matched: your files belong there')
             return out
-        pick, how = pick_discid_release(album, others, mb_facts, likely) if len(others) > 1 \
-            and len(album.get('tocs') or {}) == 1 else (None, '')
+        pick, how = pick_discid_release(album, whole, mb_facts, likely) if len(whole) > 1 else (None, '')
         if pick:
             out.update(status='move', move_to=pick)
-            out['why'].insert(0, f'your disc ID is on MusicBrainz releases {", ".join(others)}; '
+            out['why'].insert(0, f'your disc ID is on MusicBrainz releases {", ".join(whole)}; '
                                  f'{pick} is yours: {how}')
             return out
         if not_mine:
@@ -810,10 +828,10 @@ def _decide(album: dict, http, dm, *, mb_release_id: str = '', mb_discids=(), li
             out['why'].append(f'your disc ID is on MusicBrainz releases {", ".join(others)}, but your '
                               f'barcode is on none of them: your pressing is not on MusicBrainz')
         else:
-            out['status'] = 'review'
-            out['why'].insert(0, f'your disc ID is on MusicBrainz release {discid_on[6:]}, '
-                                 f'not the one Picard matched')
-            return out
+            # which of them is yours cannot be told: never asked - what your copy proves on
+            # Discogs decides, below, as it would with no disc ID (tag without intervention)
+            out['why'].append(f'your disc ID is on MusicBrainz release {discid_on[6:]}, not the one '
+                              f'Picard matched, and nothing of your copy tells which of them is yours')
 
     proven = [x for x in scored if proven_by_copy(x) and x.get('tracks_ok') and not other_product(x)]
     rank = proof_rank(best)
