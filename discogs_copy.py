@@ -2,7 +2,9 @@
 
   Edition in the Album tag   "Nightfall [2004 Remaster]", "Lateralus [2005 Vinyl Rip]",
                              "Brave [1999 SACD]", "[2015 Remaster HD]" (tm_editions: naming.edition,
-                             ED-1..7). The original CD or download has none; a bootleg is no remaster
+                             ED-1..7). The original CD or download has none; a bootleg is no remaster.
+                             A vinyl rip always names the rip (VIN-12, whatever the option):
+                             "Jet Lag [1977 Vinyl Rip AlfredoCatalani 7E-1101 ripped 2012]"
   Version tags               ALBUMVERSION (the edition) and RELEASECOMMENT (MusicBrainz's
                              disambiguation), read by LMS and other media servers
   Grouping                   "Vinyl Rip", "Tape Rip" or "HD Audio" where the file has no Grouping
@@ -124,6 +126,30 @@ def edition_of(m, mode: str, hd: bool = False) -> str:
     return ted.edition(edition_tags(m, hd), mode) if mode in ted.EDITIONS and mode != 'off' else ''
 
 
+def rip_edition(m, facts: dict) -> str:
+    """TagMender's VIN-12 (with ED-2 and VIN-3): a vinyl rip's Album tag names the rip as its
+    folder does - "1977 Vinyl Rip PBTHAL SRM-1-1184 ripped 2012": the pressing's year, the
+    ripper and his name for the transfer, the pressing's catalogue number, the year ripped (each
+    where known), never the resolution nor the equipment. Always, whatever the edition option
+    (VIN-3: "a vinyl rip still gets [Vinyl Rip ...]"). A pressing not proven yours
+    (discogs_pressing=unproven), or a release that is no record: "Vinyl Rip" and the ripper,
+    never another pressing's year or catalogue number. "" when the copy is no vinyl rip."""
+    if facts.get('mark') != tmarks.VINYL:
+        return ''
+    rip = facts.get('rip') or {}
+    base, catno = 'Vinyl Rip', ''
+    if _get(m, 'discogs_pressing')[:1] != ['unproven']:
+        ed = ted.edition(edition_tags(m), 'edition_year')
+        if ed.endswith('Vinyl Rip'):            # (the release is the record: its year and number)
+            base = ed
+            number = ''.join(_get(m, 'catalognumber')[:1]).strip()
+            catno = tvr._CATNO_FORMAT_TAIL.sub('', number).strip() if number.casefold() != '[none]' else ''
+    year = str(rip.get('year') or '')
+    words = [base, rip.get('ripper') or '', (rip.get('version') or '') if rip.get('ripper') else '',
+             catno, f'ripped {year}' if year else '']
+    return ' '.join(w for w in words if w)
+
+
 def titled(album: str, ed: str, previous: str = '') -> str:
     """ALBUM with " [ED]" after it, once - TagMender's ED-6 (a "[Remastered]" the title carries
     gives way to the edition) and ED-3b (the edition's own name, "(Deluxe Edition)", is not said
@@ -213,18 +239,19 @@ def copy_facts(paths: list[str], folder: str, media: list[str], p: dict, release
     mark = tmarks.of_album([{'media': media}], [], folder, vinyl) if paths or media else ''
     if hd and not mark:
         mark = tmarks.HD
-    rip_line = ''
-    if mark == tmarks.VINYL and p['vinyl_comment'] and folder:
+    rip_line, rip = '', {}
+    if mark == tmarks.VINYL and folder:
         try:
             d = tvr.describe(folder, paths[:HD_FILES], catno=release.get('catno', ''),
                              comments=release.get('comments') or (), pressing_year=release.get('year', ''),
                              original_year=release.get('original_year', ''), artist=release.get('artist', ''),
                              scans='')
-            rip_line = tvr.comment_line(d)
+            rip = {k: d.get(k) or '' for k in ('ripper', 'version', 'year')}
+            rip_line = tvr.comment_line(d) if p['vinyl_comment'] else ''
         except Exception:
             rip_line = ''
-    return {'hd': hd, 'mark': mark, 'rip_line': rip_line, 'media_ignored': ignored, 'vinyl_copy': vinyl,
-            'kind': kind, 'kind_why': kind_why}
+    return {'hd': hd, 'mark': mark, 'rip_line': rip_line, 'rip': rip, 'media_ignored': ignored,
+            'vinyl_copy': vinyl, 'kind': kind, 'kind_why': kind_why}
 
 
 def media_of_copy(media, folder: str) -> tuple[list, list]:
@@ -288,7 +315,7 @@ def apply_to(m, path: str, p: dict, facts: dict, previous_edition: str = '',
             _put(m, 'grouping', list(wanted), changed)
         elif not wanted and current:              # (the copy is no longer HD / vinyl / tape)
             _put(m, 'grouping', [], changed)
-    ed = edition_of(m, p['edition'], facts.get('hd', False))
+    ed = rip_edition(m, facts) or edition_of(m, p['edition'], facts.get('hd', False))
     album = ''.join(_get(m, 'album')[:1])
     if album:
         new = titled(album, ed, previous_edition)
@@ -339,9 +366,8 @@ def _state(album) -> dict:
 
 
 def wanted(p: dict) -> bool:
-    return (p['edition'] != 'off' or p['grouping'] or p['vinyl_comment'] or p['comments'] != 'keep'
-            or p['comp_extra_flags'] or p['comp_grouping'] or p['comp_single_artist']
-            or bool(p['genre_max']) or bool(p['genre_map']))
+    """Always: a vinyl rip's Album tag names the rip whatever the options (VIN-3, VIN-12)."""
+    return True
 
 
 def refresh_late(track, targets_of, ui_refresh) -> None:

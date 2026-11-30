@@ -120,6 +120,53 @@ class Marks(unittest.TestCase):
             self.assertEqual((facts['hd'], facts['mark']), (False, ''))
 
 
+class VinylRipTitle(unittest.TestCase):
+    """TagMender's VIN-12: a vinyl rip's Album tag names the rip as its folder does, whatever
+    the edition option (VIN-3: always)."""
+    RIP = {'ripper': 'PBTHAL', 'version': '', 'year': '2012'}
+
+    def vinyl(self, **kw):
+        tags = dict(album=['A Farewell to Kings'], media=['12" Vinyl'], date=['1977'], originaldate=['1977'],
+                    catalognumber=['SRM-1-1184'])
+        tags.update(kw)
+        return Meta(**tags)
+
+    def test_the_pressing_and_the_rip(self):
+        m = self.vinyl()
+        _c, ed = dc.apply_to(m, '', prefs(ed_album='off'), dict(NO_FACTS, mark='Vinyl Rip', rip=self.RIP))
+        self.assertEqual(ed, '1977 Vinyl Rip PBTHAL SRM-1-1184 ripped 2012')
+        self.assertEqual(m.getall('album'), ['A Farewell to Kings [1977 Vinyl Rip PBTHAL SRM-1-1184 ripped 2012]'])
+        # again: once
+        dc.apply_to(m, '', prefs(ed_album='off'), dict(NO_FACTS, mark='Vinyl Rip', rip=self.RIP), previous_edition=ed)
+        self.assertEqual(m.getall('album'), ['A Farewell to Kings [1977 Vinyl Rip PBTHAL SRM-1-1184 ripped 2012]'])
+
+    def test_nothing_known_of_the_rip(self):
+        m = self.vinyl(album=['Lateralus'], date=['2005'], originaldate=['2001'], catalognumber=['61422-3116-1 LP'])
+        _c, ed = dc.apply_to(m, '', prefs(), dict(NO_FACTS, mark='Vinyl Rip'))
+        self.assertEqual(ed, '2005 Vinyl Rip 61422-3116-1')
+
+    def test_pressing_unproven_names_no_pressing(self):
+        m = self.vinyl(discogs_pressing=['unproven'])
+        _c, ed = dc.apply_to(m, '', prefs(ed_album='off'), dict(NO_FACTS, mark='Vinyl Rip', rip=self.RIP))
+        self.assertEqual(ed, 'Vinyl Rip PBTHAL ripped 2012')
+
+    def test_a_cd_release_names_no_pressing(self):
+        m = self.vinyl(media=['CD'], date=['2010'], catalognumber=['MANTCD 1007'])
+        _c, ed = dc.apply_to(m, '', prefs(ed_album='off'), dict(NO_FACTS, mark='Vinyl Rip', rip={}))
+        self.assertEqual(ed, 'Vinyl Rip')
+
+    def test_the_ripper_and_year_read_from_the_folder(self):
+        with tempfile.TemporaryDirectory() as d:
+            folder = Path(d) / '1977 - A Farewell to Kings [Vinyl Rip PBTHAL 24-96]'
+            folder.mkdir()
+            wav(folder / '01.wav', 24, 96000)
+            (folder / 'notes.txt').write_text('Vinyl rip by PBTHAL, ripped 2012. 24-bit/96 kHz.')
+            facts = dc.copy_facts([str(folder / '01.wav')], str(folder), ['12" Vinyl'], prefs(vinyl_comment=False),
+                                  {'catno': 'SRM-1-1184', 'year': '1977'})
+            self.assertEqual(facts['rip'].get('ripper'), 'PBTHAL')
+            self.assertEqual(facts['rip_line'], '')
+
+
 class GroupingFollowsTheCopy(unittest.TestCase):
     """TagMender's marks.py: a mark only where the file has no Grouping of its own, judged on the
     file on disk (Picard's metadata never carries its Grouping); a mark the plugin wrote follows

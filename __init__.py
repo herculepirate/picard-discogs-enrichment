@@ -3195,11 +3195,22 @@ class _DiscogsSearchBase(BaseAction):
                 updated_count += 1
 
         # the albums you tagged: their own automatic lookup writes nothing over this
+        chosen_albums = []
         for owner, _md in pairs:
             try:
-                mark_you_chose(_album_owning(owner), fields.get('discogs_release_id'))
+                owning = _album_owning(owner)
+                mark_you_chose(owning, fields.get('discogs_release_id'))
+                if owning is not None and all(owning is not a for a in chosen_albums):
+                    chosen_albums.append(owning)
             except Exception:
                 pass
+        # the copy's marks follow the pressing you chose (a vinyl rip's "[1977 Vinyl Rip ...]")
+        for owning in chosen_albums:
+            try:
+                refresh_copy(owning, owning.metadata, getattr(self, 'op', None) or
+                             plugin_log.new_operation('copy'), _album_metadata_targets, _refresh_album_ui)
+            except Exception:
+                log.debug('Discogs Enrichment: the copy\'s marks were not redone', exc_info=True)
 
         # Picard's metadata pane caches the selection's tags and will not
         # re-read them just because we mutated metadata objects. Without
