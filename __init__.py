@@ -870,6 +870,8 @@ def process_album(api, album, metadata, release) -> None:
                 log.debug('Discogs Enrichment: album %r went away before the '
                           'Discogs result arrived, discarding it', album)
                 return
+            if _yours_now():
+                return
             # the release is ALL your files (a two-on-one CD whose files Picard matched to one of
             # its albums): they are tagged as that release, in a cluster of their own
             if part_of:
@@ -1124,6 +1126,8 @@ def process_album(api, album, metadata, release) -> None:
         """On the plugin's worker thread: read the folder, and your scans and documents (the
         OCR helper, on your system's Python); when your copy says anything of its pressing,
         decide as TagMender does (discogs_decide), its requests sent through Picard."""
+        if you_chose(album) is not None:
+            return {'yours': True}          # (your scans not read for nothing: _done logs it)
         busy.stage('reading your folder')
         loc = album_location(paths)
         if loc is None:
@@ -1204,7 +1208,21 @@ def process_album(api, album, metadata, release) -> None:
                                ev=copy_evidence(again))
         return job
 
+    def _yours_now():
+        """You tagged the album yourself since this lookup began (Search Discogs…): the lookup
+        writes nothing more (once logged). The picker's choice is yours too, and goes through."""
+        chosen = you_chose(album)
+        if chosen is None or state.get('yours'):
+            return False
+        if not state.get('left'):
+            state['left'] = True
+            plugin_log.decision(op, f'you chose Discogs release {chosen or "?"} yourself: the automatic '
+                                    f'lookup leaves the album as you tagged it')
+        return True
+
     def _apply(release_id, why, proven=False):
+        if _yours_now():
+            return
         state['decided'] = True
         if state['early'] == str(release_id):
             plugin_log.decision(op, f'{why} - already applied when the album loaded')
@@ -1254,6 +1272,8 @@ def process_album(api, album, metadata, release) -> None:
         Discogs release of the album that fits your files best - nothing of your copy against
         it first, then TagMender's confidence - and discogs_pressing=unproven. MusicBrainz's
         pressing details go when they are not yours. Nothing waits for you (0.15.0)."""
+        if _yours_now():
+            return
         plugin_log.decision(op, f'{why or verdict["why"][0]}: no Discogs pressing proven for your copy')
         if first == 'mb' and state['early'] and not verdict.get('ruled_out'):
             plugin_log.decision(op, f'Discogs release {state["early"]} stays: MusicBrainz links it to the '
@@ -1275,7 +1295,7 @@ def process_album(api, album, metadata, release) -> None:
 
     def _done(result=None, error=None):
         try:
-            if not _album_is_alive(album):
+            if not _album_is_alive(album) or _yours_now():
                 return
             if error is not None:
                 plugin_log.event(op, f'reading the album folder or deciding failed: {error!r}')
@@ -1368,6 +1388,8 @@ def process_album(api, album, metadata, release) -> None:
             log.error('Discogs Enrichment: folder evidence failed', exc_info=True)
 
     def _review(verdict, http, result_loc=None):
+        if _yours_now():
+            return
         why = '; '.join(verdict.get('why') or ()) or 'nothing proves one pressing'
         if not settings['ask_when_unsure']:
             _album_only(verdict, f'not sure which pressing ({why})')
@@ -1388,6 +1410,8 @@ def process_album(api, album, metadata, release) -> None:
             folder = (result_loc.get('album_dir') if result_loc else '') or _folder_of(album)
             if folder:
                 _CHOSEN_FOR_FOLDER[folder] = str(rid)
+            mark_you_chose(album, rid)
+            state['yours'] = True
             _apply(rid, f'you chose Discogs release {rid}', True)
         queue_picker(album, title, why, rows, details, client, _chosen)
 
@@ -1453,6 +1477,19 @@ def _save_embedded_art(album_dir: str, images) -> list:
 # the Discogs release you chose for an album folder this session: the folder's other album (the
 # other half of a two-on-one CD) is given it too, without asking again
 _CHOSEN_FOR_FOLDER: dict = {}
+
+def _album_owning(obj):
+    """The album OBJ (an album, a track, or a file on a track) is part of; None: not on one."""
+    from picard.album import Album
+    for _ in range(3):
+        if obj is None or isinstance(obj, Album):
+            return obj
+        obj = getattr(obj, 'album', None) or getattr(obj, 'parent', None)
+    return None
+
+
+mark_you_chose = activity.chose
+you_chose = activity.chosen
 
 
 def _folder_of(album) -> str:
@@ -3156,6 +3193,13 @@ class _DiscogsSearchBase(BaseAction):
                 except Exception:
                     log.warning('Discogs Enrichment: could not refresh %r', owner, exc_info=True)
                 updated_count += 1
+
+        # the albums you tagged: their own automatic lookup writes nothing over this
+        for owner, _md in pairs:
+            try:
+                mark_you_chose(_album_owning(owner), fields.get('discogs_release_id'))
+            except Exception:
+                pass
 
         # Picard's metadata pane caches the selection's tags and will not
         # re-read them just because we mutated metadata objects. Without

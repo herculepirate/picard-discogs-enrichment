@@ -130,6 +130,36 @@ def forget(album) -> None:
     _notify()
 
 
+# albums you tagged yourself (Search Discogs…, or the picker): {id(album): (weak reference,
+# Discogs release id)}. The album's own automatic lookup - still waiting its turn behind other
+# albums' scans, or with requests in flight - then writes nothing over your choice.
+_CHOSEN: dict = {}
+
+
+def chose(album, release_id) -> None:
+    """You tagged ALBUM yourself, as Discogs release RELEASE_ID."""
+    if album is None:
+        return
+    try:
+        ref = weakref.ref(album)
+    except TypeError:
+        ref = (lambda a=album: a)
+    with _LOCK:
+        _CHOSEN[id(album)] = (ref, str(release_id or ''))
+        for key, (r, _rid) in list(_CHOSEN.items()):
+            if r() is None:
+                del _CHOSEN[key]
+
+
+def chosen(album) -> str | None:
+    """The Discogs release you chose for ALBUM yourself ('' when not known); None: you did not."""
+    with _LOCK:
+        entry = _CHOSEN.get(id(album))
+    if not entry or entry[0]() is not album:
+        return None
+    return entry[1]
+
+
 def state_of(album) -> str:
     """"busy", "waiting" (for you) or ""."""
     with _LOCK:

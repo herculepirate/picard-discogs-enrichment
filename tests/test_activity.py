@@ -85,6 +85,27 @@ class Activity(unittest.TestCase):
         self.assertIsNone(a.start(None, 'x'))
         self.assertEqual(a.wrap(None, 'x', lambda: 5)(), 5)
 
+    def test_your_choice_is_remembered_for_that_album_only(self):
+        """Search Discogs... on an album: its own automatic lookup, still queued behind other
+        albums' scans, must not write over it (Jet Lag, chosen while its lookup waited)."""
+        yours, other = Album(), Album()
+        self.assertIsNone(a.chosen(yours))
+        a.chose(yours, 12329125)
+        self.assertEqual(a.chosen(yours), '12329125')
+        self.assertIsNone(a.chosen(other))
+        a.chose(None, 1)                        # (nothing to remember)
+        a.chose(other, None)
+        self.assertEqual(a.chosen(other), '')   # (chosen, the release not known)
+
+    def test_a_new_album_at_a_reused_address_is_not_yours(self):
+        album = Album()
+        a.chose(album, 5)
+        key = id(album)
+        del album
+        later = Album()
+        if id(later) == key:
+            self.assertIsNone(a.chosen(later))
+
 
 if __name__ == '__main__':
     unittest.main()

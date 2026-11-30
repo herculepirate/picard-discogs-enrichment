@@ -425,6 +425,11 @@ What it does with them, when your copy says anything of its pressing:
    Discogs…** chooses the pressing later, and takes the mark off. MusicBrainz's
    credits and the web sources fill the rest.
 
+   **Your choice stands.** An album you tag yourself with **Search Discogs…**
+   (or the picker) keeps what you chose: its own automatic lookup - which may
+   still be waiting its turn behind other albums' scans when you choose - stops
+   there, writes nothing over it, and does not read your scans for nothing.
+
    **One album of several on a release.** When the Discogs release holds more
    than the album Picard matched — a "two on one" CD (*Beginnings / Tomorrow*)
    whose title has the album's as one of its parts, with more tracks — only
