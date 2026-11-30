@@ -642,3 +642,16 @@ class MatrixOnYourDisc(unittest.TestCase):
         self.assertIsNone(dd.matrix_pick([x], http, 'SHWCD 14120201', {}, self.CFG)[0])
         y = self._s(1, clues_against=['your folder has a CD rip log, so not this vinyl release'])
         self.assertIsNone(dd.matrix_pick([y], http, 'SHWCD 14120201', {}, self.CFG)[0])
+
+    def test_a_pressing_your_scans_rule_out_does_not_block(self):
+        """Rush - Grace Under Pressure (VINYL): the US pressing's matrix on the scans, and part of
+        the UK pressings' (the same mastering studio) - but the scans say "Made in U.S.A."."""
+        us = self._s(7285783)
+        uk = self._s(1644503, clues_against=['scans say made in US, this pressing is from UK'])
+        http = self.Http({7285783: self._det('P 422-818-476-1-AS-CRP-P2 MASTERDISK'),
+                          1644503: self._det('MASTERDISK 818476-1')})
+        text = 'P 422-818-476-1-AS-CRP-P2 MASTERDISK 818476-1'
+        self.assertIs(dd.matrix_pick([us, uk], http, text, {}, self.CFG)[0], us)
+        # (two clean ones printed: still no proof)
+        uk2 = self._s(1644503)
+        self.assertIsNone(dd.matrix_pick([us, uk2], http, text, {}, self.CFG)[0])

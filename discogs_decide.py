@@ -535,8 +535,8 @@ def matrix_pick(scored: list, http, ocr_text: str, album: dict | None, cfg: dict
     printed on your scans - the code pressed into your own disc, proof of the pressing for a
     bootleg too (Steve Howe / Tomorrow - Beginnings / Tomorrow: "SHWCD 14120201" on the disc
     scan, the matrix of Discogs 8752298). It must fit your files (every track; half its track
-    titles or lengths) with nothing of your copy against it, and no other candidate's matrix may
-    be printed too. Returns (candidate or None, the code)."""
+    titles or lengths) with nothing of your copy against it, and no other such candidate's matrix
+    may be printed too (one your copy rules out does not count). Returns (candidate or None, the code)."""
     if not (ocr_text or '').strip():
         return None, ''
     upper = _ocr_upper(ocr_text)
@@ -547,14 +547,17 @@ def matrix_pick(scored: list, http, ocr_text: str, album: dict | None, cfg: dict
         codes = [m[1] for m in printed_marks(det) if m[0] == 'matrix' and mark_printed(m, upper, compact)]
         if codes:
             hits.append((x, codes[0]))
-    if len(hits) != 1:
-        return None, ''
-    x, code = hits[0]
-    fits = (x.get('tracks_ok') and not x.get('clues_against') and not x.get('conflict')
-            and not mc._ruled_out_by_copy(x) and (x.get('artist_sim') or 0) >= cfg['auto_min_artist']
-            and ((x.get('dur_frac') or 0) >= 0.5
-                 or titles_agree((album or {}).get('tracks'), (x.get('cand') or {}).get('tracks')) >= 0.5))
-    return (x, code) if fits else (None, '')
+    def fits(x):
+        return (x.get('tracks_ok') and not x.get('clues_against') and not x.get('conflict')
+                and not mc._ruled_out_by_copy(x) and (x.get('artist_sim') or 0) >= cfg['auto_min_artist']
+                and ((x.get('dur_frac') or 0) >= 0.5
+                     or titles_agree((album or {}).get('tracks'), (x.get('cand') or {}).get('tracks')) >= 0.5))
+    # a pressing your copy rules out does not stand in the way: another country's pressing cut
+    # at the same studio shares part of the matrix ("MASTERDISK 818476-1"), and the scans that
+    # print it say "Made in U.S.A." against it (Rush - Grace Under Pressure: the US 7285783
+    # against the UK 1644503 and 13705357)
+    clean = [(x, code) for x, code in hits if fits(x)]
+    return clean[0] if len(clean) == 1 else (None, '')
 
 
 # ---- which database decides first (the tag source) ---------------------------------------------

@@ -425,6 +425,14 @@ What it does with them, when your copy says anything of its pressing:
    Discogs…** chooses the pressing later, and takes the mark off. MusicBrainz's
    credits and the web sources fill the rest.
 
+   **Vinyl rips told by more names** (TagMender 0.8.98). A folder naming PBTHAL, who
+   rips records only, is a vinyl rip even when its 16/44.1 version is cut to whole CD
+   sectors; an album folder that says nothing, in a folder named "[LP]" or "Vinyl", is
+   a vinyl rip; and a CD table of contents never fits hi-res audio (fre:ac writes one
+   from the cue sheet of a 24/192 vinyl image: a disc ID of no disc). A matrix read on
+   your scans proves its pressing also when another country's pressing, cut at the same
+   studio, shares part of it and your scans rule that one out ("Made in U.S.A.").
+
    **Your choice stands.** An album you tag yourself with **Search Discogs…**
    (or the picker) keeps what you chose: its own automatic lookup - which may
    still be waiting its turn behind other albums' scans when you choose - stops
