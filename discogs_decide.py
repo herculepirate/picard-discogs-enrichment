@@ -585,6 +585,8 @@ def matrix_pick(scored: list, http, ocr_text: str, album: dict | None, cfg: dict
 RANK_MIN_CONFIDENCE = 90.0      # (TagMender's auto_min_confidence)
 RANK_MIN_LEAD = 8.0             # (TagMender's auto_min_margin)
 ALBUM_MIN_CONFIDENCE = 50.0     # below: not the album at all
+ALBUM_MIN_ARTIST = 0.4          # (an artist this unlike yours: another artist's album; a
+#                                 composer-led classical credit scores about 0.55)
 
 
 def mark_kind_against(scored: list, kind: tuple) -> None:
@@ -637,6 +639,17 @@ def shared_pressing_keys(verdict: dict | None, http, dm) -> list:
     whichever it is - written though the pressing stays unproven (Yellowjackets - Mirage a trois:
     two US CDs, both 9 23813-2 with your barcode 075992381321: label, catalogue number, country,
     barcode and medium are the same). Returns those tag names, or []."""
+    rows = (verdict or {}).get('number_rows')
+    if rows:
+        # your catalogue number on many pressings, not all compared: what Discogs' list of them
+        # shows they share (the number itself; the label, country, medium and year when all agree)
+        verdict['shared_ids'] = [str(r.get('id')) for r in rows]
+        facts = {'catalognumber': lambda r: mc.norm_code(r.get('catno') or ''),
+                 'label': lambda r: (r.get('label') or [''])[0],
+                 'releasecountry': lambda r: r.get('country') or '',
+                 'media': lambda r: (r.get('format') or [''])[0],
+                 'date': lambda r: str(r.get('year') or '')}
+        return [k for k, f in facts.items() if f(rows[0]) and all(f(r) == f(rows[0]) for r in rows)]
     tied = [x for x in (verdict or {}).get('scored') or ()
             if proven_by_copy(x) and x.get('tracks_ok') and not (x.get('clues_against') or x.get('conflict'))
             and not other_product(x)]
@@ -661,11 +674,51 @@ def album_pick(verdict: dict | None) -> dict | None:
     """The Discogs release of the album an unproven album is filled from (every tag that is not
     the pressing's): one whose tracks fit your files, TagMender at least ALBUM_MIN_CONFIDENCE
     sure it is the album - nothing of your copy against it first, then the most confident."""
+    # the album is the artist's: never a release of another artist's album of the same title
+    # (Joekleba - Outland [24/96]: its CD ruled out as a pressing - "hi-res audio cannot come from
+    # this CD" - the album-wide tags came from Spear Of Destiny's Outland). What rules a pressing
+    # out (its format, its barcode) does not make it another album: the same artist and title
+    # come first, then nothing against it, then the most confident
     cands = [x for x in (verdict or {}).get('scored') or () if x.get('tracks_ok')
-             and (x.get('confidence') or 0) >= ALBUM_MIN_CONFIDENCE]
-    cands.sort(key=lambda x: (bool(x.get('clues_against') or x.get('conflict')), not proven_by_copy(x),
-                              -(x.get('confidence') or 0)))
-    return cands[0] if cands else None
+             and (x.get('confidence') or 0) >= ALBUM_MIN_CONFIDENCE
+             and (x.get('artist_sim') is None or x['artist_sim'] >= ALBUM_MIN_ARTIST)]
+    def against(x):
+        return bool(x.get('clues_against') or x.get('conflict'))
+    # (a pressing your copy proves with nothing against it first, whatever its title: Enya -
+    # Watermark, the Japanese CDs of your 25P2-2465 are titled "Watermark = ...")
+    cands.sort(key=lambda x: (not (proven_by_copy(x) and not against(x)),
+                              not ((x.get('artist_sim') or 0) >= 0.85 and (x.get('title_sim') or 0) >= 0.85),
+                              against(x), -(x.get('confidence') or 0)))
+    if cands:
+        return cands[0]
+    # another edition of the album, your copy holding every track of it and more (bonus tracks,
+    # radio versions, new mixes): Tame Impala - Innerspeaker [2021 Remaster], 13 files, the
+    # release's 11 among them; Max Clouth - Entelecheia (Bonus Edition), 13 files, the CD's 7
+    mine = (verdict or {}).get('copy_titles') or ()
+    held = []
+    for x in (verdict or {}).get('scored') or ():
+        if (x.get('artist_sim') or 0) < 0.85 or (x.get('title_sim') or 0) < 0.85:
+            continue
+        n = held_tracks(mine, (x.get('cand') or {}).get('tracks') or ())
+        if n:
+            held.append((n, x))
+    held.sort(key=lambda p: (bool(p[1].get('clues_against') or p[1].get('conflict')), -p[0],
+                             -(p[1].get('confidence') or 0)))
+    return held[0][1] if held else None
+
+
+def held_tracks(mine, theirs) -> int:
+    """How many of a release's tracks your files hold by title, when they hold all of it but
+    one in ten (at least three tracks) and it is half your files or more; else 0."""
+    def key(t):
+        return re.sub(r'\W+', ' ', str(t or '').replace('\u2019', "'").casefold()).strip()
+    own = {key(t) for t in mine or ()} - {''}
+    titles = [key(t.get('title') if isinstance(t, dict) else t) for t in theirs or ()]
+    titles = [t for t in titles if t]
+    if len(titles) < 3 or not own:
+        return 0
+    n = sum(1 for t in titles if t in own)
+    return n if n >= 0.9 * len(titles) and n * 2 >= len(own) else 0
 
 
 def lossless_entry(x: dict | None) -> bool:
@@ -826,6 +879,7 @@ def _decide(album: dict, http, dm, *, mb_release_id: str = '', mb_discids=(), li
     res = mc.unofficial_settled(res, [None, {'scored': scored}], album, cfg, ocr_text)
     status, best = res.get('status'), res.get('best')
     out = {'status': status, 'best': best, 'scored': scored, 'why': list(res.get('why') or ()),
+           'copy_titles': [str(t.get('title') or '') for t in album.get('tracks') or ()],
            'discid_on': discid_on, 'classified': status, 'runner_up': res.get('runner_up'),
            'margin': res.get('margin')}
     if misread:
@@ -977,6 +1031,39 @@ def _decide(album: dict, http, dm, *, mb_release_id: str = '', mb_discids=(), li
     return out
 
 
+def _number_on_others(out: dict, album: dict, http, dm):
+    """A pick your copy proves by its catalogue number alone (no barcode, disc ID or matrix), when
+    Discogs lists that number on other releases of this album too - more than were compared
+    (Creedence Clearwater Revival - Willy And The Poor Boys: LBS 83338 on some twenty LPs of
+    the UK, Sweden, Denmark and India; the five fetched made the Indian one look alone). Returns
+    (the number, Discogs' search rows of this album carrying it), or None."""
+    best = out.get('best')
+    if out.get('status') not in ('auto', 'likely') or not best or proof_rank(best) != 1 \
+            or any(str(w).startswith('its matrix') for w in out.get('why') or ()):
+        return None
+    cand = best.get('cand') or {}
+    theirs = {mc.norm_code(c) for c in cand.get('catnos') or cand.get('catno') or () if c}
+    first = mc.artist_parts(album.get('artist') or '')[0] if album.get('artist') else ''
+    compared = {str((x.get('cand') or {}).get('id')) for x in out.get('scored') or ()}
+    for code in list(album.get('catno_search') or ())[:3]:
+        if mc.norm_code(code) not in theirs:
+            continue
+        url = (f'https://api.discogs.com/database/search?type=release&per_page=15&catno={tr.q(code)}'
+               + (f'&artist={tr.q(first)}' if first else ''))
+        try:
+            data = http.get_json(url, 'discogs') or {}
+        except Exception:
+            continue
+        rows = [r for r in data.get('results') or ()
+                if mc.title_sim(album.get('title') or '', dm.split_discogs_title(r.get('title', ''))[1]) > 0.6
+                and mc.norm_code(r.get('catno') or '') == mc.norm_code(code)]
+        others = [r for r in rows if str(r.get('id')) != str(cand.get('id'))]
+        total = int(((data.get('pagination') or {}).get('items')) or len(rows))
+        if others and (any(str(r.get('id')) not in compared for r in others) or total > len(rows)):
+            return code, rows
+    return None
+
+
 def decide(album: dict, http, dm, *, mb_release_id: str = '', mb_discids=(), linked=(),
            mb_facts: dict | None = None, cfg: dict | None = None, ocr_text: str = '',
            scan_probe: dict | None = None, likely: bool = True, first: str = 'mb',
@@ -986,6 +1073,14 @@ def decide(album: dict, http, dm, *, mb_release_id: str = '', mb_discids=(), lin
     out = _decide(album, http, dm, mb_release_id=mb_release_id, mb_discids=mb_discids, linked=linked,
                   mb_facts=mb_facts, cfg=cfg, ocr_text=ocr_text, scan_probe=scan_probe, likely=likely,
                   first=first, kind=kind)
+    shared = _number_on_others(out, album, http, dm)
+    if shared:
+        code, rows = shared
+        countries = sorted({str(r.get('country') or '?') for r in rows})
+        out['why'].insert(0, f'catalogue number {code} is on {len(rows)} pressings of this album '
+                             f'({", ".join(countries)}), not only on {out["best"]["cand"].get("id")}: '
+                             f'it proves none of them')
+        out.update(status='review', number_rows=rows, proof_shared=code)
     if out.get('status') in ('linked', 'musicbrainz'):
         out['same_as_mb'] = True
     else:

@@ -556,6 +556,26 @@ PDF booklets (OCR)"**.
 
 ---
 
+### When your copy cannot be told from other pressings
+
+Nothing is ever asked. When your copy fits several pressings equally, or none
+is proven:
+
+- **Album-wide tags** (credits, genres, styles, master, original year) come
+  from a Discogs release of *your* album: the same artist (never another
+  artist's album of the same title), a pressing your copy proves first, and
+  what rules a pressing out — its format, its barcode — never makes it another
+  album. An edition your copy holds every track of, plus bonus tracks, counts
+  (*Tame Impala — Innerspeaker [2021 Remaster]*); each file gets its own
+  track's credits by title, and a bonus track no release lists gets none.
+- **Pressing tags all the tied pressings share** — label, catalogue number,
+  country, barcode, medium, year — are written as yours, whichever it is
+  (*Yellowjackets — Mirage à trois*: two US CDs, both 9 23813-2).
+- **A catalogue number many pressings carry proves none of them**
+  (*Creedence Clearwater Revival — Willy And The Poor Boys*: LBS 83338 on some
+  twenty LPs of the UK, Sweden, Denmark and India).
+- **Your own barcode**, decoded off your scans, is always written, as digits.
+
 ## Your copy and editions
 
 What your copy is, written where a player shows it — TagMender's rules

@@ -33,8 +33,10 @@ sys.path.insert(0, str(ROOT))
 
 import discogs_decide as dd  # noqa: E402
 import discogs_evidence as de  # noqa: E402
+import discogs_kind as dk  # noqa: E402
 import discogs_mapping as dm  # noqa: E402
 import discogs_ocr as do  # noqa: E402
+import tm_readers as tr  # noqa: E402
 
 UA = 'PicardDiscogsEnrichment-library-check +https://github.com/herculepirate/picard-discogs-enrichment'
 PICARD_INI = (Path.home() / '.var/app/org.musicbrainz.Picard/config/MusicBrainz/Picard.ini',
@@ -84,14 +86,14 @@ class Http:
         if host == 'discogs' and self.token:
             headers['Authorization'] = f'Discogs token={self.token}'
         body = None
-        for _ in range(3):
+        for _ in range(6):
             try:
                 with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=30) as r:
                     body = r.read().decode('utf-8', 'replace')
                 break
             except urllib.error.HTTPError as e:
-                if e.code == 429:
-                    time.sleep(5)
+                if e.code in (429, 503):          # (rate limited: Discogs 429, MusicBrainz 503)
+                    time.sleep(5 if e.code == 429 else 2)
                     continue
                 body = '' if e.code == 404 else None
                 break
@@ -196,6 +198,19 @@ def main(argv=None) -> int:
                     merged2 = do.merge_scans(again, loc['album_dir'], deep)
                     r = dd.decide(again, http, dm, ocr_text=merged2.get('text') or '',
                                   scan_probe=merged2.get('probe'), likely=True)
+            if r['status'] == 'move' and r.get('move_to'):
+                # as Picard: your files go to that MusicBrainz release, which is looked up afresh -
+                # your disc ID on it, the Discogs releases it links to
+                mbid = r['move_to']
+                rel = http.get_json(f'https://musicbrainz.org/ws/2/release/{mbid}?inc=url-rels+discids+media'
+                                    f'&fmt=json', 'mb') or {}
+                linked = [str(x) for x in tr.mb_linked_discogs_ids(rel) if str(x).isdigit()]
+                on = {d.get('id') for m in rel.get('media') or () for d in m.get('discs') or ()}
+                print(f'          moved to MusicBrainz {mbid} (links Discogs {", ".join(linked) or "none"})')
+                again = de.read_copy(loc)
+                m2 = do.merge_scans(again, loc['album_dir'], scans)
+                r = dd.decide(again, http, dm, ocr_text=m2.get('text') or '', scan_probe=m2.get('probe'),
+                              likely=True, mb_release_id=mbid, mb_discids=on, linked=linked)
             status = r['status']
             counts[status] += 1
             c = (r.get('best') or {}).get('cand') or {}
@@ -205,10 +220,25 @@ def main(argv=None) -> int:
                 print(f'          {dd.explain(r["best"])[:200]}')
             elif r.get('why'):
                 print(f'          why: {"; ".join(r["why"][:2])[:200]}')
+            if status in ('review', 'nomatch'):
+                # what the plugin writes all the same (tag without intervention)
+                ap_ = dd.album_pick(r)
+                shared = dd.shared_pressing_keys(r, http, dm) if ap_ else []
+                sid = r.get('shared_ids') or ()
+                print(f'          album-wide from: {(ap_ or {}).get("cand", {}).get("id", "NONE - no Discogs data")}'
+                      + (f'; shared pressing tags {shared}' if shared and str(ap_["cand"].get("id")) in sid else ''))
         else:
             print(f'[{"copy" if has else "-":7}] {line}')
         if has:
             print('          ' + '; '.join(de.evidence_summary(ev)))
+        try:
+            files = [str(p) for p in sorted(Path(loc['album_dir']).rglob('*'))
+                     if p.suffix.lower() in ('.flac', '.wav', '.m4a', '.mp3', '.wv', '.ape', '.dsf', '.aiff')]
+            kind = dk.copy_kind(files, loc['album_dir'])
+        except Exception as exc:
+            kind = ('?', repr(exc))
+        print(f'          made from: {kind[0] or "unknown"}{" (" + kind[1] + ")" if kind[1] else ""}; '
+              f'barcode written: {(ev.get("barcodes") or ["-"])[0] if len(ev.get("barcodes") or ()) <= 1 else "several"}')
         scanned = do.scans_summary(scans, merged)
         if scanned:
             print(f'          scans: {scanned}')

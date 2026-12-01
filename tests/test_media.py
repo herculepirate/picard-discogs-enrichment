@@ -58,5 +58,14 @@ class Barcodes(unittest.TestCase):
         self.assertEqual(dm.release_barcode(rel(('1 2345', None))), '')
 
 
+class TrackAlignment(unittest.TestCase):
+    def test_bonus_tracks_in_the_middle_pair_by_title(self):
+        audio = [{'title': 'A'}, {'title': 'B'}, {'title': 'C'}]
+        files = [{'title': 'A', 'tracknumber': '1'}, {'title': 'A (Radio Version)', 'tracknumber': '2'},
+                 {'title': 'B', 'tracknumber': '3'}, {'title': 'C', 'tracknumber': '4'}]
+        got = dm.align_tracks_to_files(audio, files)
+        self.assertEqual([g and g['title'] for g in got], ['A', None, 'B', 'C'])
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -1211,6 +1211,39 @@ def _track_number_of(metadata) -> int | None:
     return int(text) if text.isdigit() else None
 
 
+def _title_key(text) -> str:
+    t = unicodedata.normalize('NFKC', str(text or '')).replace('\u2019', "'").casefold()
+    return re.sub(r'[^\w]+', ' ', t).strip()
+
+
+def _align_by_title(audio: list, existing: list) -> list | None:
+    """Each file the Discogs track of its own title (its exact title first, then its title
+    without bracketed remarks); None when fewer than half the files are found so."""
+    def title_of(m):
+        try:
+            return (m.get('title') if isinstance(m, dict) else (m.getall('title') or [''])[0]) or ''
+        except Exception:
+            return ''
+    exact = {}
+    bare = {}
+    for t in audio:
+        exact.setdefault(_title_key(t.get('title')), t)
+        bare.setdefault(_title_key(re.sub(r'\s*[\[(][^\])]*[\])]', '', str(t.get('title') or ''))), t)
+    out, used, found = [], set(), 0
+    for m in existing:
+        title = title_of(m)
+        t = exact.get(_title_key(title))
+        if t is None and not re.search(r'[\[(]', title):
+            t = bare.get(_title_key(title))
+        if t is not None and id(t) not in used:
+            used.add(id(t))
+            out.append(t)
+            found += 1
+        else:
+            out.append(None)
+    return out if found * 2 >= len(existing) else None
+
+
 def align_tracks_to_files(tracks: list, existing: list) -> list:
     """Line Discogs' tracks up against the files, best-effort.
 
@@ -1230,6 +1263,15 @@ def align_tracks_to_files(tracks: list, existing: list) -> list:
 
     numbers = [_track_number_of(m) for m in existing]
     usable = [n for n in numbers if n is not None and 1 <= n <= len(audio)]
+    if len(usable) == len(existing) and len(set(usable)) == len(usable) and len(audio) == len(existing):
+        return [audio[n - 1] for n in numbers]
+    if len(audio) != len(existing):
+        # another track count (your edition's bonus tracks, radio versions, new mixes - Tame
+        # Impala - Innerspeaker [2021 Remaster]: 13 files, the release 11): each file its own
+        # track by title, wherever it is; a file no track is titled as gets none
+        by_title = _align_by_title(audio, existing)
+        if by_title is not None:
+            return by_title
     if len(usable) == len(existing) and len(set(usable)) == len(usable):
         return [audio[n - 1] for n in numbers]
 

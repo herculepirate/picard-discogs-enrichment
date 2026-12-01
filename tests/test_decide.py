@@ -314,6 +314,37 @@ class Decide(unittest.TestCase):
         self.assertNotIn('date', keys)                    # (1987 and 1988: not shared)
         self.assertEqual(sorted(r['shared_ids']), ['1', '2'])
 
+    def test_an_edition_your_bonus_tracks_contain(self):
+        # Tame Impala - Innerspeaker [2021 Remaster]: 13 files, the release's 11 among them
+        mine = [f'Song {i}' for i in range(1, 12)] + ['Alter Ego (2020 mix)', 'Song 10 (2020 mix)']
+        self.assertEqual(dd.held_tracks(mine, [{'title': f'Song {i}'} for i in range(1, 12)]), 11)
+        self.assertEqual(dd.held_tracks(mine, [{'title': 'Song 1'}, {'title': 'Other'}, {'title': 'X'}]), 0)
+        self.assertEqual(dd.held_tracks(mine, [{'title': 'Song 1'}, {'title': 'Song 2'}]), 0)   # (too few)
+        scored = [{'cand': {'id': 7, 'tracks': [{'title': f'Song {i}'} for i in range(1, 12)]},
+                   'artist_sim': 1.0, 'title_sim': 1.0, 'confidence': 40, 'tracks_ok': False}]
+        self.assertEqual(dd.album_pick({'scored': scored, 'copy_titles': mine})['cand']['id'], 7)
+
+    def test_album_wide_never_from_another_artists_album(self):
+        # Joekleba - Outland [24/96]: its CD ruled out as the pressing, Spear Of Destiny's Outland not
+        own = {'cand': {'id': 1}, 'artist_sim': 1.0, 'title_sim': 1.0, 'confidence': 70, 'tracks_ok': True,
+               'clues_against': ['hi-res audio cannot come from this CD']}
+        other = {'cand': {'id': 2}, 'artist_sim': 0.32, 'title_sim': 1.0, 'confidence': 72, 'tracks_ok': True}
+        self.assertEqual(dd.album_pick({'scored': [other, own]})['cand']['id'], 1)
+        self.assertIsNone(dd.album_pick({'scored': [other]}))
+
+    def test_a_number_on_many_pressings_proves_none(self):
+        # CCR - Willy And The Poor Boys: LBS 83338 on LPs of the UK, Sweden, Denmark and India
+        album = self._copy('Nightfall (1987) [Active, ACTLP 1]', log=False)
+        rels = [release(1, 'ACTLP 1')] + [release(10 + i, 'ACTLP 1', country=c)
+                                          for i, c in enumerate(['UK', 'Sweden', 'Denmark', 'India', 'UK', 'UK'])]
+        http = FakeHttp(rels)
+        r = self._decide(album, http, cfg={'discogs_detail_fetch': 1})
+        self.assertEqual(r['status'], 'review', r['why'])
+        self.assertIn('ACTLP 1', r['why'][0])
+        keys = dd.shared_pressing_keys(r, http, dm)
+        self.assertIn('catalognumber', keys)
+        self.assertNotIn('releasecountry', keys)
+
     def test_nothing_found(self):
         album = self._copy('Nightfall (1987)', log=False)
         r = self._decide(album, FakeHttp([]))
