@@ -703,6 +703,16 @@ class MatrixOnYourDisc(unittest.TestCase):
         self.assertIsNone(dd.matrix_pick([x, y], http, 'ABC 123456 ABC 123456-2', {}, self.CFG)[0])
         self.assertIsNone(dd.matrix_pick([x, y], http, 'nothing here', {}, self.CFG)[0])
 
+    def test_a_matrix_that_is_the_catalogue_number_proves_nothing(self):
+        # Yellowjackets - Politics: "MCAD 6236" is the matrix of one US CD and the number on the
+        # back cover of all four
+        x = self._s(3569211, cand={'id': 3569211, 'tracks': [{'title': f'T{i}'} for i in range(3)],
+                                   'catnos': {'mcad6236'}})
+        y = self._s(14571791, cand={'id': 14571791, 'tracks': [{'title': f'T{i}'} for i in range(3)],
+                                    'catnos': {'mcad6236'}})
+        http = self.Http({3569211: self._det('MCAD 6236'), 14571791: self._det('MCAD-6236 DIDX-1234 1A')})
+        self.assertIsNone(dd.matrix_pick([x, y], http, 'MCA RECORDS MCAD-6236 STEREO', {}, self.CFG)[0])
+
     def test_not_when_the_tracks_do_not_fit(self):
         x = self._s(1, tracks_ok=False)
         http = self.Http({1: self._det('SHWCD 14120201')})

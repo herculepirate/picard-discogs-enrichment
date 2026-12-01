@@ -559,10 +559,16 @@ def matrix_pick(scored: list, http, ocr_text: str, album: dict | None, cfg: dict
         return None, ''
     upper = _ocr_upper(ocr_text)
     compact = re.sub(r'[^A-Z0-9]', '', upper)
+    # a matrix that is only a catalogue number (Yellowjackets - Politics: "MCAD 6236", the number
+    # printed on the back cover of every US CD of it) shows nothing of the disc: never proof
+    numbers = {mc.norm_code(n) for x in scored for n in (x.get('cand') or {}).get('catnos') or ()} \
+        | {mc.norm_code(c) for c in (album or {}).get('catno_search') or ()}
+    numbers.discard('')
     hits = []
     for x in sorted(scored, key=lambda x: -(x.get('confidence') or 0))[:MATRIX_CANDIDATES]:
         det = _details(http, (x.get('cand') or {}).get('id'))
-        codes = [m[1] for m in printed_marks(det) if m[0] == 'matrix' and mark_printed(m, upper, compact)]
+        codes = [m[1] for m in printed_marks(det) if m[0] == 'matrix' and mark_printed(m, upper, compact)
+                 and mc.norm_code(m[1]) not in numbers]
         if codes:
             hits.append((x, codes[0]))
     def fits(x):
