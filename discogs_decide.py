@@ -631,13 +631,40 @@ def mark_code_against(scored: list, album: dict) -> None:
         x['clues_against'] = list(x.get('clues_against') or ()) + [what]
 
 
+def shared_pressing_keys(verdict: dict | None, http, dm) -> list:
+    """Pressings your copy proves equally (each carries what your copy shows, nothing of your copy
+    against it, its tracks yours): the pressing tags they all agree on are true of your copy,
+    whichever it is - written though the pressing stays unproven (Yellowjackets - Mirage a trois:
+    two US CDs, both 9 23813-2 with your barcode 075992381321: label, catalogue number, country,
+    barcode and medium are the same). Returns those tag names, or []."""
+    tied = [x for x in (verdict or {}).get('scored') or ()
+            if proven_by_copy(x) and x.get('tracks_ok') and not (x.get('clues_against') or x.get('conflict'))
+            and not other_product(x)]
+    if len(tied) < 2:
+        return []
+    fields = []
+    for x in tied:
+        det = _details(http, (x.get('cand') or {}).get('id'))
+        if not det:
+            return []
+        fields.append(dm.extract_discogs_fields(det))
+    verdict['shared_ids'] = [str((x.get('cand') or {}).get('id')) for x in tied]
+    keys = []
+    for k in sorted(dm.PRESSING_ONLY_FIELDS):
+        vals = [f.get(k) for f in fields]
+        if vals[0] and all(v == vals[0] for v in vals):
+            keys.append(k)
+    return keys
+
+
 def album_pick(verdict: dict | None) -> dict | None:
     """The Discogs release of the album an unproven album is filled from (every tag that is not
     the pressing's): one whose tracks fit your files, TagMender at least ALBUM_MIN_CONFIDENCE
     sure it is the album - nothing of your copy against it first, then the most confident."""
     cands = [x for x in (verdict or {}).get('scored') or () if x.get('tracks_ok')
              and (x.get('confidence') or 0) >= ALBUM_MIN_CONFIDENCE]
-    cands.sort(key=lambda x: (bool(x.get('clues_against') or x.get('conflict')), -(x.get('confidence') or 0)))
+    cands.sort(key=lambda x: (bool(x.get('clues_against') or x.get('conflict')), not proven_by_copy(x),
+                              -(x.get('confidence') or 0)))
     return cands[0] if cands else None
 
 

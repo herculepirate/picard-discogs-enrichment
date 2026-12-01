@@ -93,7 +93,7 @@ from .discogs_disc_dialog import CONFIDENT_DISC_SCORE, DiscMappingDialog, auto_m
 from .discogs_evidence import (album_location, contradicts_release, copy_evidence,
                                discid_verdict, evidence_summary, has_copy_evidence, has_scans, match_facts,
                                mb_release_discids, read_copy, search_terms, with_matched_names)
-from .discogs_decide import album_pick, decide, match_detail, musicbrainz_release_of, proof_rank, release_row, settled_without_scans
+from .discogs_decide import album_pick, decide, shared_pressing_keys, match_detail, musicbrainz_release_of, proof_rank, release_row, settled_without_scans
 from .discogs_decide import explain as explain_verdict
 from .discogs_http_bridge import PicardHttp, Worker
 from .discogs_ocr import merge_scans, scans_summary
@@ -856,8 +856,13 @@ def process_album(api, album, metadata, release) -> None:
         if not settings['import_notes']:
             fields.pop('discogs_notes', None)
         if state['wide']:
-            # another pressing than yours: only what it tells of the album
+            # another pressing than yours: only what it tells of the album - and what every
+            # pressing your copy proves equally agrees on (shared_pressing_keys)
+            whole = fields
             fields = album_wide_only(fields)
+            for k in state.get('shared') or ():
+                if k in whole:
+                    fields[k] = whole[k]
         own = copy_barcode(state.get('ev'))
         if own and own != fields.get('barcode'):
             # your copy's own barcode (decoded off your scans, or in your files' tags): a fact of
@@ -1168,6 +1173,11 @@ def process_album(api, album, metadata, release) -> None:
                                                              all_linked)
                 except Exception:
                     log.debug('Discogs Enrichment: MusicBrainz release of the pick not found', exc_info=True)
+            if v.get('status') in ('review', 'nomatch'):
+                try:
+                    v['shared_keys'] = shared_pressing_keys(v, http, _dm)
+                except Exception:
+                    log.debug('Discogs Enrichment: shared pressing tags not found', exc_info=True)
             return v
 
         # fast: what your copy says without its scans (rip log, disc ID, cue, folder name, tags,
@@ -1302,6 +1312,11 @@ def process_album(api, album, metadata, release) -> None:
         rid = pick['cand'].get('id')
         state['wide'] = True
         state['unproven'] = True
+        state['shared'] = list(verdict.get('shared_keys') or ()) \
+            if str(rid) in (verdict.get('shared_ids') or ()) else []
+        if state['shared']:
+            plugin_log.decision(op, f'the pressings your copy proves equally agree on '
+                                    f'{", ".join(state["shared"])}: written as yours')
         _apply(rid, f'Discogs release {rid} is the album, its pressing not proven yours: every tag that is '
                     f'not the pressing\'s is written (credits, genres, styles, master, original year), '
                     f'discogs_pressing=unproven', True)

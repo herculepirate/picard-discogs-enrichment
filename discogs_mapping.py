@@ -409,12 +409,13 @@ def snapshot_artist_credits(metadata) -> dict:
     for field, spec in ARTIST_CREDIT_TAGS.items():
         value = list(metadata.getall(field))
         names = _first_nonempty(metadata, spec['names'])
-        if not names and len(value) > 1:
-            names = [str(v) for v in value]
+        ids = [str(v) for v in metadata.getall(spec['ids']) if str(v).strip()]
+        if not names and (len(value) > 1 or (value and len(ids) == len(value))):
+            names = [str(v) for v in value]       # (one artist with its ID: its name too)
         snap[field] = {
             'value': value,
             'names': names,
-            'ids': [str(v) for v in metadata.getall(spec['ids']) if str(v).strip()],
+            'ids': ids,
             'sorts': _first_nonempty(metadata, spec['sorts']),
         }
     return snap
@@ -467,6 +468,13 @@ def release_artists_for(release_id) -> dict | None:
     return _RELEASE_ARTISTS.get(str(release_id or ''))
 
 
+def _same_but_the(a, b) -> bool:
+    """The same artist name, a leading "The" aside ("Yellowjackets" / "The Yellowjackets")."""
+    def bare(v):
+        return re.sub(r'^the\s+', '', ' '.join(str(x) for x in v or ()).strip(), flags=re.I)
+    return same_artist_name(a, b) or same_artist_name([bare(a)], [bare(b)])
+
+
 def settle_artist_credits(metadata, before: dict, supplied=(), prefer_mb_names: bool = True,
                           discogs_artists: dict | None = None) -> list[str]:
     """Make each artist field safe for players that key artists by
@@ -501,6 +509,17 @@ def settle_artist_credits(metadata, before: dict, supplied=(), prefer_mb_names: 
         names = snap.get('names') or []
         ids = snap.get('ids') or []
         sorts = snap.get('sorts') or []
+        if field == 'artist' and not snap.get('value') and prefer_mb_names:
+            # no artist of its own (the album row: Picard keeps the credit in albumartist): the
+            # album artist's MusicBrainz name when Discogs credits the same artist (Yellowjackets -
+            # Mirage a trois: Discogs' "The Yellowjackets")
+            aa = (before or {}).get('albumartist') or {}
+            if aa.get('value') and aa.get('ids') and _same_but_the(aa['value'], value) \
+                    and [str(v) for v in value] != list(aa['value']):
+                metadata[field] = list(aa['value'])
+                changes.append(f'{field}: {value} -> {list(aa["value"])} (the album artist\'s '
+                               f'MusicBrainz name)')
+                continue
 
         if credit_names_same_artists(value, names):
             if len(names) < 2:

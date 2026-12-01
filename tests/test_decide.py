@@ -301,6 +301,19 @@ class Decide(unittest.TestCase):
         self.assertEqual(dd.pick_discid_release(album, whole, None, False)[0], 'mb-2002')
         self.assertEqual(dd.whole_copy_releases(album, ['mb-single']), [])
 
+    def test_tied_pressings_share_their_pressing_tags(self):
+        # Yellowjackets - Mirage a trois: two US CDs carry your barcode; unproven, but their
+        # catalogue number, label, country and barcode are yours whichever it is
+        album = self._copy('Nightfall (1987) [Active, ACTLP 1]', log=False)
+        http = FakeHttp([release(1, 'ACTLP 1'), release(2, 'ACTLP 1', year=1988)])
+        r = self._decide(album, http)
+        self.assertEqual(r['status'], 'review')
+        keys = dd.shared_pressing_keys(r, http, dm)
+        self.assertIn('catalognumber', keys)
+        self.assertIn('releasecountry', keys)
+        self.assertNotIn('date', keys)                    # (1987 and 1988: not shared)
+        self.assertEqual(sorted(r['shared_ids']), ['1', '2'])
+
     def test_nothing_found(self):
         album = self._copy('Nightfall (1987)', log=False)
         r = self._decide(album, FakeHttp([]))
