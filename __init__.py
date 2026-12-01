@@ -382,6 +382,9 @@ def _guard_async(fn):
             return fn(*args, **kwargs)
         except Exception:
             log.error('Discogs Enrichment: error in background lookup', exc_info=True)
+            # in the plugin's own log too: Picard's log is not kept on disk, and an error seen
+            # nowhere left albums silently untagged (Yanni - Steal the Sky, moved by its disc ID)
+            plugin_log.failure('lookup', f'error in background lookup ({getattr(fn, "__name__", "?")})')
     return _wrapped
 
 
@@ -846,6 +849,18 @@ def process_album(api, album, metadata, release) -> None:
     # the MusicBrainz release Picard matched, Discogs filling (discogs_decide.decide's FIRST)
     first = 'discogs' if (settings['merge_mode'] or MODE_COMBINE) in (MODE_OVERRIDE, MODE_DISCOGS_ONLY) else 'mb'
 
+    def _yours_now():
+        """You tagged the album yourself since this lookup began (Search Discogs…): the lookup
+        writes nothing more (once logged). The picker's choice is yours too, and goes through."""
+        chosen = you_chose(album)
+        if chosen is None or state.get('yours'):
+            return False
+        if not state.get('left'):
+            state['left'] = True
+            plugin_log.decision(op, f'you chose Discogs release {chosen or "?"} yourself: the automatic '
+                                    f'lookup leaves the album as you tagged it')
+        return True
+
     def _on_release_detail(release_data):
         """Shared by both routes: the MusicBrainz-linked release fetch and
         the fallback search. Applies the release to the album."""
@@ -1230,18 +1245,6 @@ def process_album(api, album, metadata, release) -> None:
                     job.update(verdict=verdict2, merged=merged2, scans=deep,
                                ev=copy_evidence(again))
         return job
-
-    def _yours_now():
-        """You tagged the album yourself since this lookup began (Search Discogs…): the lookup
-        writes nothing more (once logged). The picker's choice is yours too, and goes through."""
-        chosen = you_chose(album)
-        if chosen is None or state.get('yours'):
-            return False
-        if not state.get('left'):
-            state['left'] = True
-            plugin_log.decision(op, f'you chose Discogs release {chosen or "?"} yourself: the automatic '
-                                    f'lookup leaves the album as you tagged it')
-        return True
 
     def _apply(release_id, why, proven=False):
         if _yours_now():
