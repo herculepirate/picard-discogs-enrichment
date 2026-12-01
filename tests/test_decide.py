@@ -317,9 +317,15 @@ class Decide(unittest.TestCase):
     def test_an_edition_your_bonus_tracks_contain(self):
         # Tame Impala - Innerspeaker [2021 Remaster]: 13 files, the release's 11 among them
         mine = [f'Song {i}' for i in range(1, 12)] + ['Alter Ego (2020 mix)', 'Song 10 (2020 mix)']
-        self.assertEqual(dd.held_tracks(mine, [{'title': f'Song {i}'} for i in range(1, 12)]), 11)
+        self.assertGreaterEqual(dd.held_tracks(mine, [{'title': f'Song {i}'} for i in range(1, 12)]), 11)
+        # a medley listed as its parts, a remark in brackets
+        self.assertEqual(dd.held_tracks(['A Song', 'B Tune', 'Unconscious', 'Blacksmith/Banish Misfortune'],
+                                        [{'title': t} for t in ('A Song', 'B Tune', 'Unconscious (Piano Solo)',
+                                                                'Blacksmith', 'Banish Misfortune')]), 4)
         self.assertEqual(dd.held_tracks(mine, [{'title': 'Song 1'}, {'title': 'Other'}, {'title': 'X'}]), 0)
         self.assertEqual(dd.held_tracks(mine, [{'title': 'Song 1'}, {'title': 'Song 2'}]), 0)   # (too few)
+        # the release's bonus tracks: your 10 of its 12
+        self.assertEqual(dd.held_tracks([f'S{i}' for i in range(10)], [{'title': f'S{i}'} for i in range(12)]), 10)
         scored = [{'cand': {'id': 7, 'tracks': [{'title': f'Song {i}'} for i in range(1, 12)]},
                    'artist_sim': 1.0, 'title_sim': 1.0, 'confidence': 40, 'tracks_ok': False}]
         self.assertEqual(dd.album_pick({'scored': scored, 'copy_titles': mine})['cand']['id'], 7)

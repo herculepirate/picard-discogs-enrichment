@@ -708,17 +708,40 @@ def album_pick(verdict: dict | None) -> dict | None:
 
 
 def held_tracks(mine, theirs) -> int:
-    """How many of a release's tracks your files hold by title, when they hold all of it but
-    one in ten (at least three tracks) and it is half your files or more; else 0."""
+    """How many of your tracks a release shares by title, when one holds the other: your files
+    hold all of the release but one in ten and it is half your files or more (your bonus
+    tracks), or the release holds all your files but one in ten and they are half of it or more
+    (its bonus tracks: Troy Donockley & Dave Bainbridge - When Worlds Collide). A title matches
+    as written, without its bracketed remark ("Unconscious (Piano Solo)"), or as a part of a
+    medley the other lists as one ("The Blacksmith/Banish Misfortune/Merrily Kiss The Quaker").
+    At least three tracks; else 0."""
     def key(t):
         return re.sub(r'\W+', ' ', str(t or '').replace('\u2019', "'").casefold()).strip()
-    own = {key(t) for t in mine or ()} - {''}
-    titles = [key(t.get('title') if isinstance(t, dict) else t) for t in theirs or ()]
-    titles = [t for t in titles if t]
-    if len(titles) < 3 or not own:
+
+    def bare(t):
+        return key(re.sub(r'\s*[\[(][^\])]*[\])]', '', str(t or '')))
+
+    def same(a, b):
+        ka, kb = key(a), key(b)
+        if not ka or not kb:
+            return False
+        if ka == kb or (bare(a) and bare(a) == bare(b)):
+            return True
+        short, long_ = sorted((ka, kb), key=len)
+        return len(short) >= 6 and f' {short} ' in f' {long_} ' and ('/' in str(a) + str(b) or '+' in str(a) + str(b))
+
+    own = [t for t in mine or () if key(t)]
+    titles = [t.get('title') if isinstance(t, dict) else t for t in theirs or ()]
+    titles = [t for t in titles if key(t)]
+    if len(titles) < 3 or len(own) < 3:
         return 0
-    n = sum(1 for t in titles if t in own)
-    return n if n >= 0.9 * len(titles) and n * 2 >= len(own) else 0
+    own_hit = sum(1 for o in own if any(same(o, t) for t in titles))
+    their_hit = sum(1 for t in titles if any(same(o, t) for o in own))
+    if own_hit < 3:
+        return 0
+    yours_hold = their_hit >= 0.9 * len(titles) and own_hit * 2 >= len(own)
+    it_holds = own_hit >= 0.9 * len(own) and their_hit * 2 >= len(titles)
+    return own_hit if yours_hold or it_holds else 0
 
 
 def lossless_entry(x: dict | None) -> bool:
