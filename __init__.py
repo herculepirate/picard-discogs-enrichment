@@ -385,6 +385,13 @@ def _guard_async(fn):
     return _wrapped
 
 
+def copy_barcode(ev) -> str:
+    """Your copy's one barcode (decoded off your scans, or in tags no other tagger wrote), as
+    its digits; "" when it has none, or several."""
+    codes = list((ev or {}).get('barcodes') or ())
+    return str(codes[0]) if len(codes) == 1 else ''
+
+
 def _album_is_alive(album) -> bool:
     """True if `album` is still registered with the tagger.
 
@@ -851,6 +858,12 @@ def process_album(api, album, metadata, release) -> None:
         if state['wide']:
             # another pressing than yours: only what it tells of the album
             fields = album_wide_only(fields)
+        own = copy_barcode(state.get('ev'))
+        if own and own != fields.get('barcode'):
+            # your copy's own barcode (decoded off your scans, or in your files' tags): a fact of
+            # your copy, written whatever pressing is proven (Yellowjackets - Timeline: unproven,
+            # its scans show 673203105829)
+            fields['barcode'] = own
         if state.get('unproven'):
             fields['discogs_pressing'] = 'unproven'     # (found later by it; Search Discogs\u2026 chooses)
         # one album of several on the release ("Beginnings / Tomorrow", a two-on-one CD): only

@@ -41,5 +41,22 @@ class Media(unittest.TestCase):
         self.assertEqual(dc.edition_of(m, 'edition_year'), '2020 Deluxe Edition')
 
 
+class Barcodes(unittest.TestCase):
+    """The barcode tag is the digits the bars encode, never Discogs' printed text."""
+
+    def test_scanned_entry_first_and_digits_only(self):
+        def rel(*ids):
+            return {'identifiers': [{'type': 'Barcode', 'value': v, 'description': d} for v, d in ids]}
+        # Yellowjackets - Club Nocturne, Like a River, Samurai Samba, Politics (US)
+        self.assertEqual(dm.release_barcode(rel(('0 9362-47031-2 9', 'Text'), ('0093624703129', 'Scanned'))),
+                         '093624703129')
+        self.assertEqual(dm.release_barcode(rel(('0 20831-4541-2 65', 'Printed'), ('020831454124', 'Scanned'))),
+                         '020831454124')
+        self.assertEqual(dm.release_barcode(rel(('0 7599-25204-2 3', 'Text'))), '075992520423')
+        self.assertEqual(dm.release_barcode(rel(('0 76732-6236-2 6', 'Printed'))), '076732623626')
+        self.assertEqual(dm.extract_discogs_fields(rel(('0 9362-47031-2 9', 'Text')))['barcode'], '093624703129')
+        self.assertEqual(dm.release_barcode(rel(('1 2345', None))), '')
+
+
 if __name__ == '__main__':
     unittest.main()

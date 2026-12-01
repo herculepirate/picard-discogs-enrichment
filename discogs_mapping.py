@@ -696,6 +696,45 @@ def dedupe(values) -> list:
     return [chosen[key] for key in order]
 
 
+def _gtin_ok(digits: str) -> bool:
+    """The check digit of a UPC-A (12) or EAN-13 / EAN-8 holds."""
+    if len(digits) not in (8, 12, 13) or not digits.isdigit():
+        return False
+    body, check = digits[:-1], int(digits[-1])
+    total = sum(int(d) * (3 if i % 2 == 0 else 1) for i, d in enumerate(reversed(body)))
+    return (10 - total % 10) % 10 == check
+
+
+def barcode_digits(value) -> str:
+    """A barcode as the digits its bars encode: "0 9362-47031-2 9" and "0093624703129" ->
+    "093624703129" (a UPC-A as its 12 digits); a price add-on printed after it is dropped;
+    "" when no valid barcode is in it."""
+    d = re.sub(r'\D', '', str(value or ''))
+    for t in (d, d[:-2] if len(d) > 13 else '', d[:-5] if len(d) > 13 else ''):
+        if len(t) == 13 and t.startswith('0') and _gtin_ok(t[1:]):
+            return t[1:]
+        if _gtin_ok(t):
+            return t
+    return ''
+
+
+def release_barcode(release) -> str:
+    """The release's barcode as digits (TAG: never Discogs' printed text with its spaces and
+    dashes): its "Scanned" entry first (what the bars encode), then the others; "" when none
+    is a valid barcode. Yellowjackets - Club Nocturne: "0 9362-47031-2 9" (Text) and
+    "0093624703129" (Scanned) -> "093624703129"."""
+    ids = [i for i in (release or {}).get('identifiers') or ()
+           if isinstance(i, dict) and i.get('type') == 'Barcode' and i.get('value')]
+    ids.sort(key=lambda i: 0 if 'scan' in str(i.get('description') or '').casefold() else 1)
+    for i in ids:
+        got = barcode_digits(i['value'])
+        if got:
+            return got
+    # (none valid: the digits as Discogs has them, never its spaces and dashes)
+    digits = [re.sub(r'\D', '', str(i['value'])) for i in ids]
+    return next((x for x in digits if 8 <= len(x) <= 14), '')
+
+
 def extract_discogs_fields(release: dict[str, Any]) -> dict[str, str | list[str]]:
     """Pull the fields we care about out of a Discogs release JSON blob."""
     out: dict[str, str | list[str]] = {}
@@ -734,10 +773,9 @@ def extract_discogs_fields(release: dict[str, Any]) -> dict[str, str | list[str]
             out['catalognumber'] = catnos
             out['discogs_catalognumber'] = catnos
 
-    for identifier in release.get('identifiers') or []:
-        if identifier.get('type') == 'Barcode' and identifier.get('value'):
-            out['barcode'] = identifier['value'].replace(' ', '')
-            break
+    barcode = release_barcode(release)
+    if barcode:
+        out['barcode'] = barcode
 
     # Discogs dates need normalising and a fallback. `released` is often
     # partial ("1987-07-00", "2020-00-00") because Discogs uses 00 for an
