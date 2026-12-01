@@ -184,9 +184,11 @@ def agrees_with_musicbrainz(s: dict, mb: dict) -> str:
     to tag on its own: its barcode, or its catalogue number with its year. "" for neither."""
     c = (s or {}).get('cand') or {}
     bc = str((mb or {}).get('barcode') or '')
-    if bc and any(_same_code(bc, x) for x in c.get('barcodes') or ()):
-        return 'barcode'
     catnos = [x for x in str((mb or {}).get('catalognumber') or '').split(';') if x.strip()]
+    if bc and any(_same_code(bc, x) for x in c.get('barcodes') or ()):
+        if catnos and any(_same_code(x, y) for x in catnos for y in c.get('catnos') or ()):
+            return 'barcode and catalogue number'
+        return 'barcode'
     year = str((mb or {}).get('date') or '')[:4]
     if catnos and year and str(c.get('year') or '')[:4] == year and any(
             _same_code(x, y) for x in catnos for y in c.get('catnos') or ()):
@@ -997,6 +999,13 @@ def _decide(album: dict, http, dm, *, mb_release_id: str = '', mb_discids=(), li
         return out
     by_mb = [(agrees_with_musicbrainz(x, mb_facts), x) for x in scored] if first != 'discogs' else []
     by_mb = [(w, x) for w, x in by_mb if w and clean(x)]
+    if len(by_mb) > 1:
+        # several carry the barcode (one CD entered twice on Discogs, a country's catalogue number
+        # each): the one that carries the catalogue number too (Yanni - Live at the Acropolis -
+        # 25th Anniversary Edition: 190758788128 on Europe 19075878812 and US "587881")
+        both = [(w, x) for w, x in by_mb if w == 'barcode and catalogue number']
+        if len(both) == 1:
+            by_mb = both
     if len(by_mb) == 1:
         what, x = by_mb[0]
         out.update(status='musicbrainz', best=x)

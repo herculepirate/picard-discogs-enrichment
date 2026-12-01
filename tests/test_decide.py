@@ -204,6 +204,22 @@ class Decide(unittest.TestCase):
         self.assertEqual(r['status'], 'musicbrainz')
         self.assertEqual(str(r['best']['cand']['id']), '2')
 
+    def test_barcode_on_two_the_one_with_the_catalogue_number_too(self):
+        # Yanni - Live at the Acropolis 25th: 190758788128 on Europe 19075878812 and US "587881"
+        album = self._copy('Nightfall (1987)', log=False)
+        http = FakeHttp([release(1, '587881', barcode='190758788128', country='US'),
+                         release(2, '19075878812', barcode='190758788128', country='Europe')])
+        r = self._decide(album, http, mb_facts={'barcode': '190758788128', 'catalognumber': '19075878812'})
+        self.assertEqual(r['status'], 'musicbrainz')
+        self.assertEqual(str(r['best']['cand']['id']), '2')
+
+    def test_barcode_on_two_neither_with_the_number_stays_unsure(self):
+        album = self._copy('Nightfall (1987)', log=False)
+        http = FakeHttp([release(1, 'A 1', barcode='190758788128', country='US'),
+                         release(2, 'B 2', barcode='190758788128', country='Europe')])
+        r = self._decide(album, http, mb_facts={'barcode': '190758788128', 'catalognumber': 'C 3'})
+        self.assertNotIn(r['status'], ('musicbrainz', 'auto'))
+
     def test_disc_id_on_the_matched_release_proves_its_discogs_link(self):
         album = self._copy('Nightfall (1987)')                  # an EAC log that fits
         did = tr.mb_discid(album['tocs'][1])

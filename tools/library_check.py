@@ -139,6 +139,9 @@ def main(argv=None) -> int:
     ap.add_argument('--decide', action='store_true', help='ask Discogs what the plugin would decide')
     ap.add_argument('--deep', action='store_true',
                     help='undecided: read the scans again, harder, and decide again (as the plugin does)')
+    ap.add_argument('--mbid', default='',
+                    help='the MusicBrainz release Picard matched (one album): decide as Picard does, '
+                         'with its barcode, catalogue number, disc IDs and Discogs links')
     ap.add_argument('--limit', type=int, default=0, help='albums at most (0: all)')
     ap.add_argument('--only-evidence', action='store_true',
                     help='decide only albums whose copy says something of its pressing')
@@ -186,8 +189,20 @@ def main(argv=None) -> int:
         line = f'{loc["artist_folder"]} / {loc["album_folder"]}'
         status = ''
         if http and (has or not args.only_evidence):
+            matched = {}
+            if args.mbid:
+                rel = http.get_json(f'https://musicbrainz.org/ws/2/release/{args.mbid}?inc=url-rels+labels+discids'
+                                    f'+media&fmt=json', 'mb') or {}
+                matched = dict(
+                    mb_release_id=args.mbid,
+                    mb_discids={d.get('id') for m in rel.get('media') or () for d in m.get('discs') or ()},
+                    linked=[str(x) for x in tr.mb_linked_discogs_ids(rel) if str(x).isdigit()],
+                    mb_facts={'barcode': rel.get('barcode') or '', 'date': rel.get('date') or '',
+                              'catalognumber': ';'.join(li.get('catalog-number') or '' for li in
+                                                        rel.get('label-info') or () if li.get('catalog-number')),
+                              'releasecountry': rel.get('country') or ''})
             r = dd.decide(album, http, dm, ocr_text=merged.get('text') or '', scan_probe=merged.get('probe'),
-                          likely=True)
+                          likely=True, **matched)
             if args.deep and ocr and r['status'] in ('review', 'nomatch') and not r.get('ruled_out') \
                     and scans and scans.get('ok') and scans.get('images'):
                 deep = ocr.read(loc['album_dir'], have_barcode=bool(album.get('barcodes')), deep=True)
@@ -197,7 +212,7 @@ def main(argv=None) -> int:
                     again = de.read_copy(loc)
                     merged2 = do.merge_scans(again, loc['album_dir'], deep)
                     r = dd.decide(again, http, dm, ocr_text=merged2.get('text') or '',
-                                  scan_probe=merged2.get('probe'), likely=True)
+                                  scan_probe=merged2.get('probe'), likely=True, **matched)
             if r['status'] == 'move' and r.get('move_to'):
                 # as Picard: your files go to that MusicBrainz release, which is looked up afresh -
                 # your disc ID on it, the Discogs releases it links to
