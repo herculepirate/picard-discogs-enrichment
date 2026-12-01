@@ -203,6 +203,26 @@ def with_matched_names(album: dict | None, artist: str, title: str) -> bool:
     return True
 
 
+def has_scans(album_dir) -> bool:
+    """Scans to read before deciding: images other than a cover or web picture, two at least,
+    whatever their names (Yellowjackets - Politics: "yellowjackets - politics001.jpg" ... 006, in
+    a subfolder - no "back" or "inlay" in a name, so TagMender's scan_evidence saw none, and the
+    disc ID alone picked the European CD; the scans show the US barcode). A download comes with
+    one cover at most."""
+    import os
+    n = 0
+    for dirpath, dirs, names in os.walk(str(album_dir or '')):
+        dirs[:] = [d for d in dirs if not tr._NOT_A_SCAN_DIR.match(d)]
+        for name in names:
+            stem, ext = os.path.splitext(name)
+            if ext.lower() in tr.IMAGE_EXT and ext.lower() != '.gif' and not tr._NOT_A_SCAN.match(stem) \
+                    and not tr.web_image(name):
+                n += 1
+                if n >= 2:
+                    return True
+    return False
+
+
 def has_copy_evidence(ev: dict[str, Any] | None) -> bool:
     """Does your copy say anything about which pressing it is?"""
     return bool(ev and (ev.get('barcodes') or ev.get('catnos') or ev.get('discids')

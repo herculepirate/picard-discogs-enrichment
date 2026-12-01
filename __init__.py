@@ -91,7 +91,7 @@ from .discogs_mapping import (
 )
 from .discogs_disc_dialog import CONFIDENT_DISC_SCORE, DiscMappingDialog, auto_map
 from .discogs_evidence import (album_location, contradicts_release, copy_evidence,
-                               discid_verdict, evidence_summary, has_copy_evidence, match_facts,
+                               discid_verdict, evidence_summary, has_copy_evidence, has_scans, match_facts,
                                mb_release_discids, read_copy, search_terms, with_matched_names)
 from .discogs_decide import album_pick, decide, match_detail, musicbrainz_release_of, proof_rank, release_row, settled_without_scans
 from .discogs_decide import explain as explain_verdict
@@ -1163,7 +1163,7 @@ def process_album(api, album, metadata, release) -> None:
         quick_merged = merge_scans(quick, loc['album_dir'], None)
         quick_ev = copy_evidence(quick)
         # (scans of the physical copy are always read first: what they show decides)
-        scanned_copy = want_ocr and bool(quick_ev.get('physical'))
+        scanned_copy = want_ocr and (bool(quick_ev.get('physical')) or has_scans(loc['album_dir']))
         if has_copy_evidence(quick_ev) and not scanned_copy:
             busy.stage('choosing the pressing')
             verdict = _decide(quick, quick_merged)

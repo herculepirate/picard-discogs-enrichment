@@ -210,6 +210,20 @@ class AgainstTheRelease(unittest.TestCase):
         self.assertEqual(de.contradicts_release({'barcodes': ['072435234565']}, rel), '')
 
 
+class Scans(unittest.TestCase):
+    def test_numbered_scans_in_a_subfolder_count(self):
+        # Yellowjackets - Politics: "yellowjackets - politics001.jpg" ... in a subfolder
+        with tempfile.TemporaryDirectory() as d:
+            sub = Path(d) / 'yellowjackets - politics'
+            sub.mkdir()
+            (Path(d) / 'cover.jpg').write_bytes(b'x')
+            self.assertFalse(de.has_scans(d))                 # (a cover alone: no scans)
+            (sub / 'yellowjackets - politics001.jpg').write_bytes(b'x')
+            self.assertFalse(de.has_scans(d))
+            (sub / 'yellowjackets - politics002.jpg').write_bytes(b'x')
+            self.assertTrue(de.has_scans(d))
+
+
 class BarcodeForms(unittest.TestCase):
     def test_leading_zero_restored(self):
         self.assertEqual(de._barcode_form('72435234565'), '072435234565')
