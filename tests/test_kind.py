@@ -100,5 +100,56 @@ class Against(unittest.TestCase):
         self.assertEqual(k.kind_against('vinyl', 'x', {'id': 1, 'formats': [{'name': 'CD'}, {'name': 'Vinyl'}]}), '')
 
 
+
+
+def sector_wav(path, sectors=10):
+    import wave
+    with wave.open(str(path), 'wb') as w:
+        w.setnchannels(2)
+        w.setsampwidth(2)
+        w.setframerate(44100)
+        w.writeframes(bytes(4 * 588 * sectors))
+
+
+class WholeCdSectors(unittest.TestCase):
+    """Yellowjackets - Samurai Samba: no rip log kept, Picard matched the LP; the files are
+    whole CD sectors - a CD rip: no "Vinyl Rip", no 12" Vinyl."""
+
+    def _folder(self, d, parent='Yellowjackets', name='1985 - Samurai Samba'):
+        folder = Path(d) / parent / name
+        folder.mkdir(parents=True)
+        paths = []
+        for n in (1, 2, 3):
+            p = folder / f'00{n}.wav'
+            sector_wav(p, 10 + n)
+            paths.append(str(p))
+        return folder, paths
+
+    def test_whole_sectors_are_a_cd_rip(self):
+        with tempfile.TemporaryDirectory() as d:
+            folder, paths = self._folder(d)
+            self.assertEqual(k.copy_kind(paths, str(folder)), ('cd', 'your files are whole CD sectors'))
+            facts = dc.copy_facts(paths, str(folder), ['12" Vinyl'], prefs(), {})
+            self.assertEqual(facts['mark'], '')
+            self.assertEqual(facts['media_ignored'], ['12" Vinyl'])
+
+    def test_a_vinyl_folder_keeps_its_word(self):
+        # PBTHAL cuts his LP rips to sectors (to burn them): the folder it is in says vinyl
+        with tempfile.TemporaryDirectory() as d:
+            folder, paths = self._folder(d, parent='Rush[LP]', name='Grace Under Pressure (PBTHAL)')
+            self.assertNotEqual(k.copy_kind(paths, str(folder))[0], 'cd')
+
+    def test_not_whole_sectors_says_nothing(self):
+        with tempfile.TemporaryDirectory() as d:
+            folder = Path(d) / 'Album'
+            folder.mkdir()
+            paths = []
+            for n in (1, 2):
+                p = folder / f'0{n}.wav'
+                wav(p)                    # (4410 samples: not whole sectors)
+                paths.append(str(p))
+            self.assertFalse(k.whole_cd_sectors(paths))
+
+
 if __name__ == '__main__':
     unittest.main()

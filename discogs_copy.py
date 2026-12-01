@@ -232,7 +232,8 @@ def copy_facts(paths: list[str], folder: str, media: list[str], p: dict, release
     except Exception:
         kind, kind_why = '', ''
     vinyl = kind == 'vinyl'
-    if kind == 'digital':
+    if kind in ('digital', 'cd'):
+        # (a download, or a CD rip: no record or tape, whatever release Picard matched)
         off = [m for m in media if mc.media_kind(m) in ('vinyl', 'cassette')]
         media = [m for m in media if m not in off]
         ignored = ignored + off
@@ -289,6 +290,9 @@ def _put(m, key, values, changed) -> None:
 MARKS = frozenset({tmarks.HD, tmarks.VINYL, tmarks.TAPE, 'Compilation'})
 
 
+_RIP_EDITION = re.compile(r'\b(?:Vinyl|Tape) Rip\b', re.I)
+
+
 def apply_to(m, path: str, p: dict, facts: dict, previous_edition: str = '',
              on_disk_grouping=()) -> tuple[dict, str]:
     """Every rule on one metadata object (the album's, a track's or a file's). Returns
@@ -326,6 +330,12 @@ def apply_to(m, path: str, p: dict, facts: dict, previous_edition: str = '',
         comment = _get(m, '~releasecomment')
         if comment:
             _put(m, 'releasecomment', comment, changed)
+    elif p['version_tags'] and facts.get('kind') in ('cd', 'digital'):
+        # (your copy is no longer a rip of a record or tape - Yellowjackets - Samurai Samba:
+        # Picard matched the LP, your copy proved the CD): the rip's edition written before goes
+        was = ''.join(_get(m, 'albumversion')[:1])
+        if was and (was == previous_edition or _RIP_EDITION.search(was)):
+            _put(m, 'albumversion', [], changed)
     # comments: removed (keeping TagMender's own vinyl-rip line), then the rip's line added
     keys = [k for k in _keys(m) if k == 'comment' or k.startswith('comment:')]
     if p['comments'] == 'remove':
@@ -335,6 +345,14 @@ def apply_to(m, path: str, p: dict, facts: dict, previous_edition: str = '',
     line = facts.get('rip_line') or ''
     if line:
         _put(m, 'comment', tvr.merged_values(_get(m, 'comment'), line), changed)
+    elif facts.get('kind') in ('cd', 'digital'):
+        # (a CD rip or a download, no vinyl rip: the rip's line written before goes, your own comments stay)
+        for k in keys:
+            values = _get(m, k)
+            kept = ['\n'.join(ln for ln in re.split(r'\r?\n', v) if not tvr.own_line(ln)) for v in values]
+            kept = [v for v in kept if v.strip()]
+            if kept != values:
+                _put(m, k, kept, changed)
     if p['genre_max'] or p['genre_map']:
         genres = _get(m, 'genre')
         if genres:

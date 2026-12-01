@@ -237,6 +237,17 @@ class Comments(unittest.TestCase):
         dc.apply_to(m, '', prefs(ed_album='off', comments='remove'), NO_FACTS)
         self.assertEqual(m.getall('comment'), [self.LINE])
 
+    def test_a_cd_rip_drops_the_vinyl_line_and_edition(self):
+        # Yellowjackets - Samurai Samba: Picard matched the LP, then your copy proved the CD
+        m = Meta(album=['Samurai Samba [1985 Vinyl Rip 9 W1-25204-1]'],
+                 albumversion=['1985 Vinyl Rip 9 W1-25204-1'],
+                 comment=['my note\nVinyl rip: 16-bit/44.1 kHz'])
+        dc.apply_to(m, '', prefs(ed_album='off'), dict(NO_FACTS, kind='cd'),
+                    previous_edition='1985 Vinyl Rip 9 W1-25204-1')
+        self.assertEqual(m.getall('album'), ['Samurai Samba'])
+        self.assertNotIn('albumversion', m)
+        self.assertEqual(m.getall('comment'), ['my note'])
+
 
 class Compilations(unittest.TestCase):
     def test_various_artists_flags(self):

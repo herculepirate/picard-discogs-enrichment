@@ -465,7 +465,14 @@ What it does with them, when your copy says anything of its pressing:
    so; select the cluster and **Save**.
 
    A folder with a CD rip log is never marked *Vinyl Rip* or *Tape Rip*
-   because the MusicBrainz release Picard matched is an LP or cassette.
+   because the MusicBrainz release Picard matched is an LP or cassette — nor
+   is one whose lossless files are whole CD sectors (16-bit/44.1 kHz, every
+   track a whole number of 588-sample sectors: a CD rip, log kept or not),
+   unless the folder, or the one it is in, says vinyl (PBTHAL cuts his LP rips
+   to sectors). *Yellowjackets — Samurai Samba*: Picard matched the 1985 LP;
+   the folder had no log, only a CD scan. When a later proof shows your copy
+   is a CD or a download, the rip's edition in **albumversion** and its
+   "Vinyl rip: …" comment line go too, not only the Album title's bracket.
 
    A 12–13 digit "catalogue number" one digit off your decoded barcode, and no
    valid barcode itself, is a misread or mistyped barcode: it is not held

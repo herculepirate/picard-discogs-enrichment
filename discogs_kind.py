@@ -104,7 +104,28 @@ def copy_kind(paths, folder) -> tuple[str, str]:
         return 'digital', shop
     if hint == 'cd':
         return 'cd', 'the folder name'
+    # MED-21: lossless tracks that are whole CD sectors were ripped from a CD (Yellowjackets -
+    # Samurai Samba: no rip log kept, Picard matched the LP) - unless your copy says vinyl
+    # (the folder, the one it is in, a vinyl ripper: PBTHAL cuts his LP rips to sectors)
+    parent = os.path.basename(os.path.dirname(folder.rstrip('/')))
+    if hint != 'vinyl' and not mc.folder_says_vinyl(parent) and mc.media_hint(parent) != 'vinyl' \
+            and whole_cd_sectors(paths):
+        return 'cd', 'your files are whole CD sectors'
     return '', ''
+
+
+def whole_cd_sectors(paths) -> bool:
+    """Every file lossless CD audio (16-bit, 44.1 kHz), at least two, each a whole number of
+    CD sectors (588 samples): a CD rip (TagMender's audio_evidence, cd_frames)."""
+    lossless = [p for p in paths if os.path.splitext(p)[1].lower() in ('.flac', '.wav', '.wv', '.ape', '.aiff', '.aif', '.m4a')]
+    if len(lossless) < 2 or len(lossless) != len(paths):
+        return False
+    try:
+        from pathlib import Path
+        infos = [tr.read_file(Path(p)) for p in lossless]
+    except Exception:
+        return False
+    return bool(tr.audio_evidence(infos).get('cd_frames'))
 
 
 def release_kinds(release_data) -> set:
