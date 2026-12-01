@@ -118,7 +118,7 @@ def albums(root: Path):
     """Each album folder's audio files, as Picard would load them (one folder, or a set of
     disc folders read together)."""
     seen = set()
-    for folder, _dirs, names in sorted(os.walk(root)):
+    for folder, _dirs, names in sorted(os.walk(root, followlinks=True)):
         paths = [os.path.join(folder, n) for n in sorted(names)
                  if os.path.splitext(n)[1].lower() in de.AUDIO_EXT]
         if not paths:

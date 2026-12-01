@@ -1295,7 +1295,15 @@ def process_album(api, album, metadata, release) -> None:
 
     def _done(result=None, error=None):
         try:
-            if not _album_is_alive(album) or _yours_now():
+            if not _album_is_alive(album):
+                # (never silent: the decision is lost, and the album shows no Discogs tags)
+                v = (result or {}).get('verdict') or {}
+                plugin_log.event(op, 'the album was removed or replaced in Picard while its folder was read'
+                                     + (f' (it would have been: {v.get("status")}'
+                                        + (f', {v["why"][0]}' if v.get('why') else '') + ')' if v else '')
+                                     + ': nothing written - load the folder again to tag it')
+                return
+            if _yours_now():
                 return
             if error is not None:
                 plugin_log.event(op, f'reading the album folder or deciding failed: {error!r}')
