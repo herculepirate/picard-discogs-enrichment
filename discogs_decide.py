@@ -127,6 +127,31 @@ def proven_by_copy(s: dict) -> bool:
     return bool(s and (mc.barcode_proves(s) or 'disc TOC' in clues or mc._own_catno_on(s)))
 
 
+def musicbrainz_proven(verdict: dict | None, album: dict | None, mb_facts: dict | None) -> str:
+    """PRF-1 (user, 2026-12-02): your copy proves the MusicBrainz release Picard matched - your
+    disc ID is on it (from your rip log, cue sheet or whole-CD-sector files), or your own barcode
+    or catalogue number is (from your scans, folder name, rip notes, tags you ripped, or a
+    download's own shop tags; never another tagger's). Its pressing tags are then yours, and so
+    is the Discogs release it links. Returns what proves it, or "" (Daniel Rossen - Silent Hour:
+    your disc ID on the matched release; ross.: your barcode 194491325664 on it)."""
+    if (verdict or {}).get('discid_on') == 'matched':
+        return 'your disc ID is on it'
+    if not album:
+        return ''
+    try:
+        from .discogs_evidence import copy_evidence
+    except ImportError:  # (tests)
+        from discogs_evidence import copy_evidence
+    ev = copy_evidence(album)
+    bc = str((mb_facts or {}).get('barcode') or '')
+    if bc and any(_same_code(b, bc) for b in ev.get('barcodes') or ()):
+        return 'your barcode is on it'
+    catnos = [x for x in str((mb_facts or {}).get('catalognumber') or '').split(';') if x.strip()]
+    if catnos and any(_same_code(c, x) for c in ev.get('catnos') or () for x in catnos):
+        return 'your catalogue number is on it'
+    return ''
+
+
 def proof_rank(s: dict | None) -> int:
     """How strongly your copy proves this candidate: 3 your disc ID (through a MusicBrainz
     release carrying it exactly), 2 your barcode, 1 your catalogue number, 0 nothing. A disc ID
@@ -734,12 +759,32 @@ def album_releases(verdict: dict | None, http, dm, kind: str = '', prefer: str =
     others = [x for x in (verdict or {}).get('scored') or () if x is not pick and x.get('tracks_ok')
               and (x.get('artist_sim') is None or x['artist_sim'] >= ALBUM_MIN_ARTIST)]
     others.sort(key=lambda x: -(x.get('confidence') or 0))
-    for det in [base, first] + [_details(http, (x.get('cand') or {}).get('id')) for x in others]:
-        if det and det.get('master_id') == master and det.get('id') not in seen:
+    def add(det):
+        if det and det.get('master_id') == master and det.get('id') not in seen \
+                and len(out) < mc.POOL_LOOKUPS:
             seen.add(det.get('id'))
             # (edition credits - remastering, mastering, lacquer cut - of the base only)
             out.append(dm.album_wide_only(dm.extract_discogs_fields(
                 det if det is base else dm.without_edition_credits(det))))
+
+    for det in [base, first] + [_details(http, (x.get('cand') or {}).get('id')) for x in others]:
+        add(det)
+    # ORG-3 (user, 2026-12-02: "we collect all of the tags that are not specific to that
+    # pressing"): the master's other versions too, not only those the search scored - TagMender's
+    # order (tm_match_core.pool_versions), those whose tracks are your files', up to POOL_LOOKUPS
+    if len(out) < mc.POOL_LOOKUPS:
+        try:
+            versions = (http.get_json(f'https://api.discogs.com/masters/{master}/versions?per_page=100',
+                                      'discogs') or {}).get('versions') or []
+        except Exception:
+            versions = []
+        n = len((verdict or {}).get('copy_titles') or ())
+        for rid in mc.pool_versions(versions, seen, (verdict.get('album_master') or {}).get('main_release')):
+            if len(out) >= mc.POOL_LOOKUPS:
+                break
+            det = _details(http, rid)
+            if det and (not n or mc.discogs_audio_tracks(det) == n):
+                add(det)
     return out
 
 
@@ -1100,10 +1145,13 @@ def _decide(album: dict, http, dm, *, mb_release_id: str = '', mb_discids=(), li
             return out
     top, others = most_likely(scored, proven, held) if likely else (None, [])
     if top is not None and others:
-        out.update(status='likely', best=top, others=others)
-        out['why'].insert(0, f'{len(others) + 1} pressings carry what your copy proves; this one is the '
-                             f'most likely ({top["confidence"]:.1f}% against '
-                             f'{others[0]["confidence"]:.1f}% for {others[0]["cand"].get("id")})')
+        # PRF-1: several pressings carry what your copy proves; TagMender's confidence is no proof
+        # of one of them - the pressing stays unproven, what they share is written (ORG-2)
+        out.update(status='review', best=top, others=others)
+        out['why'] = [w for w in out['why'] if not w.startswith('more than one pressing carries')]
+        out['why'].insert(0, f'{len(others) + 1} pressings carry what your copy proves; nothing of it '
+                             f'tells them apart (the likeliest: {top["cand"].get("id")}, '
+                             f'{top["confidence"]:.1f}%)')
         return out
     lone = codeless_pick(scored, album, cfg) if likely and not proven else None
     if lone is not None:

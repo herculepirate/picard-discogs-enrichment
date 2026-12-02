@@ -110,19 +110,33 @@ class Decide(unittest.TestCase):
         self.assertEqual(str(r['best']['cand']['id']), '1')
         self.assertTrue(dd.proven_by_copy(r['best']))
 
+    def test_your_copy_proves_the_musicbrainz_release(self):
+        # PRF-1: the release Picard matched carries your disc ID, barcode or catalogue number -
+        # its pressing tags are yours; only its own facts are compared, never another tagger's
+        self.assertEqual(dd.musicbrainz_proven({'discid_on': 'matched'}, None, {}), 'your disc ID is on it')
+        album = self._copy('Nightfall (1987) [Active, ACTLP 1]', log=False)
+        self.assertEqual(dd.musicbrainz_proven({}, album, {'catalognumber': 'ACTLP-1'}),
+                         'your catalogue number is on it')
+        self.assertEqual(dd.musicbrainz_proven({}, album, {'catalognumber': 'MASS CD 1491'}), '')
+        bar = self._copy('Lateralus (2001) [Vinyl Rip Zomba 614223116013]', log=False)
+        self.assertEqual(dd.musicbrainz_proven({}, bar, {'barcode': '0614223116013'}), 'your barcode is on it')
+        self.assertEqual(dd.musicbrainz_proven({'discid_on': 'other:x'}, bar, {'barcode': '5099902894829'}), '')
+
     def test_number_two_pressings_share_proves_neither(self):
         album = self._copy('Nightfall (1987) [Active, ACTLP 1]', log=False)
         http = FakeHttp([release(1, 'ACTLP 1'), release(2, 'ACTLP 1', country='Germany')])
         r = self._decide(album, http)
         self.assertEqual(r['status'], 'review')
 
-    def test_shared_number_most_likely_pressing(self):
-        # both carry the folder's number; the other's last track is 6 s longer than yours
+    def test_shared_number_most_likely_pressing_is_no_proof(self):
+        # both carry the folder's number; the other's last track is 6 s longer than yours. PRF-1
+        # (user, 2026-12-02): TagMender's confidence proves neither - unproven, the likeliest kept
+        # as the best guess (the tags both share are written, ORG-2)
         album = self._copy('Nightfall (1987) [Active, ACTLP 1]', log=False)
         off = list(LENGTHS[:2]) + [LENGTHS[2] + 450]
         http = FakeHttp([release(1, 'ACTLP 1'), release(2, 'ACTLP 1', year=2005, lengths=off)])
         r = self._decide(album, http)
-        self.assertEqual(r['status'], 'likely', r['why'])
+        self.assertEqual(r['status'], 'review', r['why'])
         self.assertEqual(str(r['best']['cand']['id']), '1')
         self.assertEqual([str(x['cand']['id']) for x in r['others']], ['2'])
         self.assertEqual(self._decide(album, http, likely=False)['status'], 'review')

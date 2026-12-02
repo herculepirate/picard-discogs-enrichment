@@ -241,6 +241,14 @@ def main(argv=None) -> int:
             c = (r.get('best') or {}).get('cand') or {}
             pick = f' -> {c.get("id")} {c.get("year")} {c.get("country")}' if c else ''
             print(f'[{status:7}] {line}{pick}')
+            # PRF-1: what the plugin writes of the pressing
+            mbp = dd.musicbrainz_proven(r, album, matched.get('mb_facts'))
+            if mbp:
+                print(f'          the MusicBrainz release matched is yours: {mbp}')
+            writes = status in ('auto', 'likely', 'move') or (
+                status in ('linked', 'musicbrainz', 'discogs') and mbp
+                and (status != 'discogs' or str(c.get('id')) in set(matched.get('linked') or ())))
+            print(f'          writes: {"the pressing (proven)" if writes else "album-wide only (pressing unproven)"}')
             if status in ('auto', 'likely'):
                 print(f'          {dd.explain(r["best"])[:200]}')
             elif r.get('why'):

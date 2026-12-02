@@ -276,6 +276,31 @@ class TiedBase(unittest.TestCase):
         self.assertEqual(v['album_base'], '1')
 
 
+class PoolAllVersions(unittest.TestCase):
+    def test_versions_the_search_did_not_score_are_pooled(self):
+        # ORG-3: Low Roar - House In The Woods - the master's 5 versions, 3 scored; the others'
+        # album-wide tags are collected too (tracks as your files, any format)
+        def rel(i, released, credits=(), n=3):
+            return {'id': i, 'master_id': 9, 'released': released,
+                    'extraartists': [{'name': nm, 'role': r} for nm, r in credits],
+                    'tracklist': [{'type_': 'track', 'title': str(t)} for t in range(n)]}
+        rels = {1: rel(1, '2025'), 2: rel(2, '2025'), 3: rel(3, '2026', [('Liner Writer', 'Liner Notes')]),
+                4: rel(4, '2026', [('Other Album', 'Producer')], n=9)}
+
+        class Http:
+            releases = {str(k): v for k, v in rels.items()}
+
+            def get_json(self, url, host):
+                if 'versions' in url:
+                    return {'versions': [{'id': i, 'major_formats': ['CD'], 'released': '2025'} for i in rels]}
+                return {'id': 9, 'main_release': 1}
+        scored = [{'cand': {'id': i}, 'tracks_ok': True, 'confidence': 90, 'artist_sim': 1.0, 'title_sim': 1.0}
+                  for i in (1, 2)]
+        out = dm.pool_album_wide(dd.album_releases({'scored': scored, 'copy_titles': ['a', 'b', 'c']}, Http(), dm))
+        self.assertEqual(out['discogs_credit_liner_notes'], ['Liner Writer'])
+        self.assertNotIn('producer', out)               # (9 tracks: not your files)
+
+
 class EditionCredits(unittest.TestCase):
     def test_remastering_from_the_base_only(self):
         # (user, 2026-12-02): a reissue's remastering engineer is not the album's

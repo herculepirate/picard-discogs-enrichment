@@ -94,7 +94,7 @@ from .discogs_disc_dialog import CONFIDENT_DISC_SCORE, DiscMappingDialog, auto_m
 from .discogs_evidence import (album_location, contradicts_release, copy_evidence,
                                discid_verdict, evidence_summary, has_copy_evidence, has_scans, match_facts,
                                mb_release_discids, read_copy, search_terms, with_matched_names)
-from .discogs_decide import album_pick, album_releases, musicbrainz_original, decide, shared_pressing_keys, match_detail, musicbrainz_release_of, proof_rank, release_row, settled_without_scans
+from .discogs_decide import album_pick, album_releases, musicbrainz_original, musicbrainz_proven, decide, shared_pressing_keys, match_detail, musicbrainz_release_of, proof_rank, release_row, settled_without_scans
 from .discogs_decide import explain as explain_verdict
 from .discogs_http_bridge import PicardHttp, Worker
 from .discogs_ocr import merge_scans, scans_summary
@@ -1201,13 +1201,17 @@ def process_album(api, album, metadata, release) -> None:
                                                              all_linked)
                 except Exception:
                     log.debug('Discogs Enrichment: MusicBrainz release of the pick not found', exc_info=True)
-            if v.get('status') in ('review', 'nomatch'):
+            try:
+                v['mb_proven'] = musicbrainz_proven(v, a, mb_facts)
+            except Exception:
+                log.debug('Discogs Enrichment: MusicBrainz proof not read', exc_info=True)
+            if v.get('status') in ('review', 'nomatch', 'linked', 'musicbrainz', 'discogs'):
                 try:
                     v['shared_keys'] = shared_pressing_keys(v, http, _dm)
                 except Exception:
                     log.debug('Discogs Enrichment: shared pressing tags not found', exc_info=True)
                 prefer = ''
-                if first == 'mb':
+                if first == 'mb' and not v.get('mb_proven'):
                     # MusicBrainz preferred: the album's original in what your copy was made from
                     # on MusicBrainz, and the Discogs release it links is the Discogs base
                     try:
@@ -1313,7 +1317,7 @@ def process_album(api, album, metadata, release) -> None:
             plugin_log.decision(op, 'the Discogs release is another pressing than the MusicBrainz release '
                                     'Picard matched: it fills only what is true of the album (genre, style, '
                                     'credits, master, original year), no pressing details')
-        if first == 'discogs' and (same is False or _mb_not_yours()):
+        if first == 'discogs' and not verdict.get('mb_proven') and (same is False or _mb_not_yours()):
             state['mb_foreign'] = True
             plugin_log.decision(op, 'the MusicBrainz release Picard matched is another pressing than yours: '
                                     'it fills only what is true of the album, none of its pressing details')
@@ -1359,7 +1363,17 @@ def process_album(api, album, metadata, release) -> None:
         if _yours_now():
             return
         plugin_log.decision(op, f'{why or verdict["why"][0]}: no Discogs pressing proven for your copy')
-        if first == 'mb':
+        mb_proven = verdict.get('mb_proven') or ''
+        if mb_proven:
+            # PRF-1: your copy proves the MusicBrainz release Picard matched - its pressing tags are
+            # yours, it stays; the Discogs release it links is that pressing too
+            plugin_log.decision(op, f'the MusicBrainz release Picard matched is yours ({mb_proven}): '
+                                    f'its pressing details are kept')
+            if state['early']:
+                plugin_log.decision(op, f'Discogs release {state["early"]} stays: MusicBrainz links it to '
+                                        f'the release your copy proves')
+                return
+        elif first == 'mb':
             # MusicBrainz preferred (user, 2026-12-02): the album is the release group's original
             # in what your copy was made from - Picard's match moved there - its pressing details
             # not written (its release ID is); the Discogs release MusicBrainz links fills only what
@@ -1374,7 +1388,7 @@ def process_album(api, album, metadata, release) -> None:
                 _withdraw_applied(album, metadata, op, state['early'])
                 state['early'] = None
             _apply_mb_pool(mo.get('pool') or ())
-        if first == 'mb' or _mb_not_yours():
+        if not mb_proven and (first == 'mb' or _mb_not_yours()):
             state['mb_foreign'] = True
             _drop_mb_pressing(album, metadata, op, set(), state['kind'])
         pick = album_pick(verdict)
@@ -1476,13 +1490,16 @@ def process_album(api, album, metadata, release) -> None:
                 return
             if status == 'auto':
                 _apply(rid, f'Discogs release {rid} is proven by your copy: {explain_verdict(best)}', True)
-            elif status == 'linked':
-                _apply(rid, f'Discogs release {rid}: MusicBrainz links it and nothing of your copy '
-                            f'is against it')
-            elif status == 'musicbrainz':
-                _apply(rid, f'Discogs release {rid}: {verdict["why"][0]}')
-            elif status == 'discogs':
-                _apply(rid, f'Discogs release {rid}: {verdict["why"][0]}')
+            elif status in ('linked', 'musicbrainz', 'discogs') and verdict.get('mb_proven') \
+                    and (status != 'discogs' or str(rid) in {str(x) for x in all_linked}):
+                # PRF-1: your copy proves the MusicBrainz release Picard matched, and this Discogs
+                # release is it (linked, or carrying its barcode or catalogue number)
+                _apply(rid, f'Discogs release {rid}: {verdict["why"][0]}; the MusicBrainz release is '
+                            f'yours ({verdict["mb_proven"]})', True)
+            elif status in ('linked', 'musicbrainz', 'discogs'):
+                # PRF-1 (user, 2026-12-02): ranked first, linked by MusicBrainz or carrying its codes
+                # is no proof of your pressing - every tag of the album but the pressing's
+                _album_only(verdict, f'{verdict["why"][0]} - but nothing of your copy proves the pressing')
             elif status == 'likely':
                 rest = ', '.join(str(x['cand'].get('id')) for x in verdict.get('others') or ())
                 _apply(rid, f'Discogs release {rid}: {verdict["why"][0]}; also possible: {rest} '
