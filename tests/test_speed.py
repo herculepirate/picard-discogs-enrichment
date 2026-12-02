@@ -1,0 +1,198 @@
+"""What is remembered to go faster never changes an answer: one album's files read once while
+it is looked at (TagMender's tagio.reading), a file changed meanwhile read again; MusicBrainz
+and CUETools answers kept for the album (PicardHttp), never a failure; library_check's Http
+keeping the site's connection open and the album's answers in memory.
+
+Run: python3 tests/test_speed.py"""
+import http.server
+import importlib.util
+import json
+import sys
+import tempfile
+import threading
+import types
+import unittest
+from pathlib import Path
+from unittest import mock
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / 'tools'))
+sys.path.insert(0, str(HERE))
+
+from mutagen.id3 import TIT2  # noqa: E402
+from mutagen.wave import WAVE  # noqa: E402
+
+import discogs_evidence as de  # noqa: E402
+import discogs_kind as dk  # noqa: E402
+import library_check as lc  # noqa: E402
+import tm_readers as tr  # noqa: E402
+from test_copy import wav  # noqa: E402
+
+
+def _bridge():
+    """discogs_http_bridge loaded with stand-ins for Picard and Qt (not installed here)."""
+    stubs = {
+        'PyQt6': types.ModuleType('PyQt6'), 'PyQt6.QtCore': types.ModuleType('PyQt6.QtCore'),
+        'picard': types.ModuleType('picard'), 'picard.util': types.ModuleType('picard.util'),
+        'picard.util.thread': types.ModuleType('picard.util.thread'),
+        'picard.webservice': types.ModuleType('picard.webservice'),
+        'speedpkg': types.ModuleType('speedpkg'),
+        'speedpkg.discogs_client': types.ModuleType('speedpkg.discogs_client'),
+        'speedpkg.discogs_runtime': types.ModuleType('speedpkg.discogs_runtime'),
+    }
+    stubs['PyQt6.QtCore'].QUrl = str
+    stubs['picard.util.thread'].to_main = lambda f, *a, **k: f(*a, **k)
+    stubs['picard.webservice'].WSRequest = dict
+    stubs['speedpkg'].__path__ = []
+    stubs['speedpkg.discogs_client']._RESPONSE_CACHE = {}
+    stubs['speedpkg.discogs_client'].DISCOGS_HOST = 'api.discogs.com'
+    stubs['speedpkg.discogs_client'].USER_AGENT = 'test'
+    stubs['speedpkg.discogs_runtime'].log = mock.Mock()
+    with mock.patch.dict(sys.modules, stubs):
+        spec = importlib.util.spec_from_file_location('speedpkg.discogs_http_bridge',
+                                                      ROOT / 'discogs_http_bridge.py')
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+    return mod
+
+
+class AlbumAnswersKept(unittest.TestCase):
+    """PicardHttp: one album's MusicBrainz and CUETools answers are not sent for again."""
+
+    def http(self, answers):
+        bridge = _bridge()
+        h = bridge.PicardHttp(None, None)
+        sent = []
+
+        def wait(start):
+            doc, status = answers[len(sent)]
+            sent.append(1)
+            h.last_status = status
+            return doc, (None if status == 200 else 'error')
+        h._wait = wait
+        return h, sent
+
+    def test_an_answer_is_asked_once_and_each_caller_has_its_own(self):
+        h, sent = self.http([({'id': 'x', 'media': [1]}, 200)])
+        a = h.get_json('https://musicbrainz.org/ws/2/release/x?fmt=json', 'mb')
+        a['media'].append('changed by a caller')
+        b = h.get_json('https://musicbrainz.org/ws/2/release/x?fmt=json', 'mb')
+        self.assertEqual(b, {'id': 'x', 'media': [1]})
+        self.assertEqual(len(sent), 1)
+
+    def test_a_failure_is_asked_again_a_404_is_not(self):
+        h, sent = self.http([(None, 503), ({'id': 'x'}, 200), (None, 404)])
+        url = 'https://musicbrainz.org/ws/2/release/x?fmt=json'
+        self.assertIsNone(h.get_json(url, 'mb'))
+        self.assertEqual(h.get_json(url, 'mb'), {'id': 'x'})
+        self.assertEqual(len(sent), 2)
+        gone = 'https://musicbrainz.org/ws/2/discid/abc?fmt=json'
+        self.assertIsNone(h.get_json(gone, 'mb'))
+        self.assertIsNone(h.get_json(gone, 'mb'))
+        self.assertEqual(len(sent), 3)
+
+    def test_text_kept_too(self):
+        h, sent = self.http([('<xml/>', 200)])
+        url = 'https://db.cue.tools/lookup2.php?toc=1'
+        self.assertEqual(h.get_text(url, 'ctdb'), '<xml/>')
+        self.assertEqual(h.get_text(url, 'ctdb'), '<xml/>')
+        self.assertEqual(len(sent), 1)
+
+
+class FilesReadOnce(unittest.TestCase):
+    """copy_kind and read_copy within tr.reading(): each file read once, the same answers."""
+
+    def album(self):
+        root = Path(tempfile.mkdtemp())
+        d = root / 'Band' / 'Album'
+        d.mkdir(parents=True)
+        for i in range(1, 4):
+            wav(d / f'{i:02d} Song {i}.wav')
+        return d
+
+    def answers(self, d):
+        files = sorted(str(p) for p in d.glob('*.wav'))
+        loc = de.album_location(files)
+        album = de.read_copy(loc)
+        return dk.copy_kind(files, str(d)), de.copy_evidence(album), album.get('tracks')
+
+    def test_same_answers_fewer_reads(self):
+        d = self.album()
+        reads = []
+        real = tr._read_file
+        with mock.patch.object(tr, '_read_file', lambda p, b=None: reads.append(p) or real(p, b)):
+            plain = self.answers(d)
+            n_plain = len(reads)
+            reads.clear()
+            with tr.reading():
+                kept = self.answers(d)
+        self.assertEqual(kept, plain)
+        self.assertEqual(len(reads), 3)
+        self.assertGreater(n_plain, 3)
+
+    def test_a_file_changed_meanwhile_is_read_again(self):
+        d = self.album()
+        f = sorted(d.glob('*.wav'))[0]
+        with tr.reading():
+            self.assertEqual(tr.read_file(f)['title'], '')
+            w = WAVE(str(f))
+            w.add_tags()
+            w.tags.add(TIT2(text=['Retitled']))
+            w.save()
+            self.assertEqual(tr.read_file(f)['title'], 'Retitled')
+
+
+class _Handler(http.server.BaseHTTPRequestHandler):
+    protocol_version = 'HTTP/1.1'
+    peers = []
+
+    def do_GET(self):
+        _Handler.peers.append(self.client_address)
+        body, code = (b'{"ok": "' + self.path.encode() + b'"}', 200) if not self.path.startswith('/gone') \
+            else (b'', 404)
+        self.send_response(code)
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *a):
+        pass
+
+
+class LibraryCheckHttp(unittest.TestCase):
+    def setUp(self):
+        _Handler.peers = []
+        self.server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), _Handler)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.base = f'http://127.0.0.1:{self.server.server_address[1]}'
+        self.h = lc.Http(Path(tempfile.mkdtemp()), '')
+        self.h.last = {}
+
+    def tearDown(self):
+        for c in self.h.conns.values():
+            c.close()
+        self.server.shutdown()
+        self.server.server_close()
+
+    def test_one_connection_answers_kept(self):
+        with mock.patch.object(lc.time, 'sleep'):
+            self.assertEqual(self.h.get_json(self.base + '/a', 'x'), {'ok': '/a'})
+            self.assertEqual(self.h.get_json(self.base + '/b', 'x'), {'ok': '/b'})
+            self.assertEqual(self.h.get_text(self.base + '/gone', 'x'), '')
+        self.assertEqual(len(set(_Handler.peers)), 1)
+        self.assertEqual(dict(self.h.sent), {'x': 3})
+        # asked again: from memory, then (the next album) from the disk cache; never the site
+        for f in self.h.cache.iterdir():
+            kept = json.loads(f.read_text())
+            kept['body'] = kept['body'].replace('"ok"', '"disk"')
+            f.write_text(json.dumps(kept))
+        self.assertEqual(self.h.get_json(self.base + '/a', 'x'), {'ok': '/a'})
+        self.h.forget_album()
+        self.assertEqual(self.h.get_json(self.base + '/a', 'x'), {'disk': '/a'})
+        self.assertEqual(len(_Handler.peers), 3)
+
+
+if __name__ == '__main__':
+    unittest.main()

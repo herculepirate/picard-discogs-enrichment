@@ -77,6 +77,8 @@ ROOTS = {
         # merging what the OCR helper read (discogs_ocr.merge_scans): pure text work
         "split_documents", "drop_file_name_lines", "scan_catnos", "labels_from_text",
     ],
+    # one album's files read once while it is looked at (read_file, mutagen: stamps-keyed)
+    "tagio": ["reading"],
 }
 
 # the web sources (discogs_web): TagMender's web_tag.py - Deezer, iTunes, Bandcamp, Wikipedia,

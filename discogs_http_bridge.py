@@ -12,6 +12,7 @@ Cached answers cost nothing.
 """
 from __future__ import annotations
 
+import copy
 import queue
 import threading
 from typing import Any, Callable
@@ -47,6 +48,11 @@ class PicardHttp:
         self.last_status = 0
         # sites that could not be asked (an error other than "not found": 503, timeout ...)
         self.unavailable: set[str] = set()
+        # MusicBrainz and CUETools answers of this album, by URL: asked again (deciding again
+        # after the scans are read harder, the MusicBrainz release of the pick), they are not
+        # sent again - each would wait its turn at one a second. (Discogs' are kept by the
+        # client's own cache.) Only answers (404 too) are kept: a request that failed is asked again.
+        self.answers: dict[tuple[str, str], Any] = {}
 
     def _wait(self, start: Callable[[Callable], None]) -> tuple[Any, Any]:
         """Run START(done) on the main thread; block until done(document, reply, error)."""
@@ -106,18 +112,32 @@ class PicardHttp:
             if path.startswith('/releases/') and document.get('id'):
                 self.releases[str(document['id'])] = document
             return document
+        if ('json', url) in self.answers:
+            return copy.deepcopy(self.answers[('json', url)])
         document, error = self._wait(lambda done: self._send(url, 'json', done))
         if error and self.last_status != 404:
             self.unavailable.add(host)
-        return document if not error and isinstance(document, dict) else None
+        if not error and isinstance(document, dict):
+            self.answers[('json', url)] = copy.deepcopy(document)
+            return document
+        if error and self.last_status == 404:
+            self.answers[('json', url)] = None        # ("no such thing" is an answer too)
+        return None
 
     def get_text(self, url: str, host: str) -> str:
+        if ('text', url) in self.answers:
+            return self.answers[('text', url)]
         document, error = self._wait(lambda done: self._send(url, None, done))
         if error or document is None:
+            if error and self.last_status == 404:
+                self.answers[('text', url)] = ''
             return ''
         if isinstance(document, (bytes, bytearray)):
-            return bytes(document).decode('utf-8', 'replace')
-        return str(document)
+            text = bytes(document).decode('utf-8', 'replace')
+        else:
+            text = str(document)
+        self.answers[('text', url)] = text
+        return text
 
     def _send(self, url: str, parse: str | None, done: Callable) -> None:
         self.webservice.add_request(WSRequest(

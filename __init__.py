@@ -111,7 +111,7 @@ from . import discogs_activity as activity
 from . import discogs_busy_ui as busy_ui
 from .discogs_ocr_bridge import OcrBridge, embedded_dir, partial_message, unavailable_message
 from . import discogs_mapping as _dm
-from .tm_readers import mb_linked_discogs_ids
+from .tm_readers import mb_linked_discogs_ids, reading as _reading_once
 from .discogs_picker_dialog import DiscogsPickerDialog
 from .discogs_preview_dialog import DiscogsPreviewDialog
 from .discogs_search_dialog import DiscogsSearchDialog
@@ -1146,7 +1146,8 @@ def process_album(api, album, metadata, release) -> None:
         return
 
     def _kind_job():
-        return copy_kind(paths, _album_folder_of(paths))
+        with _reading_once():               # (each file read once: copy_kind reads them several ways)
+            return copy_kind(paths, _album_folder_of(paths))
 
     if linked_id and first == 'mb':
         # MusicBrainz's link is applied at once: reading your copy waits its turn behind other
@@ -1194,7 +1195,13 @@ def process_album(api, album, metadata, release) -> None:
     def _job():
         """On the plugin's worker thread: read the folder, and your scans and documents (the
         OCR helper, on your system's Python); when your copy says anything of its pressing,
-        decide as TagMender does (discogs_decide), its requests sent through Picard."""
+        decide as TagMender does (discogs_decide), its requests sent through Picard. Each audio
+        file is read once while it runs (TagMender's tagio.reading: a file changed meanwhile is
+        read again)."""
+        with _reading_once():
+            return _job_reading()
+
+    def _job_reading():
         if you_chose(album) is not None:
             return {'yours': True}          # (your scans not read for nothing: _done logs it)
         busy.stage('reading your folder')
