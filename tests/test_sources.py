@@ -251,6 +251,31 @@ class OriginalRelease(unittest.TestCase):
             self.assertEqual(got['id'], 33848571)
 
 
+class TiedBase(unittest.TestCase):
+    def test_your_copy_narrows_it_the_earliest_of_those(self):
+        # Metallica - Ride the Lightning [1989 Vinyl Rip 838 140-1]: the 1989 Vertigo pressings
+        # carry it; the base is the earliest of them, not the 1984 Megaforce LP
+        def rel(i, released):
+            return {'id': i, 'master_id': 9, 'released': released,
+                    'tracklist': [{'type_': 'track', 'title': str(t)} for t in range(3)]}
+        rels = {1: rel(1, '1984-07-27'), 2: rel(2, '1989-05-00'), 3: rel(3, '1989-02-00')}
+
+        class Http:
+            releases = {str(k): v for k, v in rels.items()}
+
+            def get_json(self, url, host):
+                return {'id': 9, 'main_release': 1,
+                        'versions': [{'id': 1, 'major_formats': ['Vinyl'], 'released': '1984'}]}
+        scored = [{'cand': {'id': i}, 'tracks_ok': True, 'confidence': 90, 'artist_sim': 1.0, 'title_sim': 1.0}
+                  for i in (2, 3)]
+        v = {'scored': scored, 'shared_ids': ['2', '3'], 'copy_titles': ['a', 'b', 'c']}
+        dd.album_releases(v, Http(), dm, 'vinyl')
+        self.assertEqual(v['album_base'], '3')
+        v = {'scored': scored, 'copy_titles': ['a', 'b', 'c']}          # (nothing narrows it)
+        dd.album_releases(v, Http(), dm, 'vinyl')
+        self.assertEqual(v['album_base'], '1')
+
+
 class EditionCredits(unittest.TestCase):
     def test_remastering_from_the_base_only(self):
         # (user, 2026-12-02): a reissue's remastering engineer is not the album's

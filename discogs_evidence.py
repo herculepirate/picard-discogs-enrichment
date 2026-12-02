@@ -132,10 +132,15 @@ def copy_evidence(album: dict[str, Any] | None) -> dict[str, Any]:
     by_tagger = bool(album.get('tags_by_tagger'))
     tag_barcodes = sorted(album.get('tag_barcodes') or ())
     barcodes = [] if by_tagger else [f for f in dict.fromkeys(map(_barcode_form, tag_barcodes)) if f]
-    from_scans = False
+    from_scans = from_folder = False
     if not barcodes:
         barcodes = [f for f in dict.fromkeys(map(_barcode_form, sorted(album.get('scan_barcodes') or ()))) if f]
         from_scans = bool(barcodes)
+    if not barcodes:
+        # BAR-14: a valid UPC/EAN the ripper wrote in the folder name is the copy's own (Tool -
+        # Lateralus [Vinyl Rip 24bit 96khz Zomba 614223116013]), whoever wrote the files' tags
+        barcodes = [f for f in dict.fromkeys(map(_barcode_form, sorted(album.get('folder_barcodes') or ()))) if f]
+        from_folder = bool(barcodes)
     note_barcodes = [f for f in dict.fromkeys(map(_barcode_form, album.get('note_barcodes') or ()))
                      if f and f not in barcodes]
     folder_own = set(album.get('catnos_folder_own') or ())
@@ -154,7 +159,8 @@ def copy_evidence(album: dict[str, Any] | None) -> dict[str, Any]:
                                        else "the folder's notes or rip log" if first in typed
                                        else "your files' tags")
     if barcodes:
-        sources['barcode'] = 'your scans' if from_scans else "your files' tags"
+        sources['barcode'] = ('your scans' if from_scans else 'the folder name' if from_folder
+                              else "your files' tags")
     year = album.get('pressing_year') or album.get('edition_year') or None
     if year:
         sources['year'] = 'the folder name (pressing year)'

@@ -123,6 +123,15 @@ class CopyEvidence(unittest.TestCase):
         self.assertEqual(ev['rip_log_year'], 2019)
         self.assertTrue(de.has_copy_evidence(ev))
 
+    def test_folder_barcode_is_the_copys(self):
+        # BAR-14: Tool - Lateralus [Vinyl Rip 24bit 96khz Zomba 614223116013] - a valid UPC in
+        # the folder name is the copy's barcode; a number failing its check digit is not
+        ev = self._read('Lateralus (2001) [Vinyl Rip Zomba 614223116013]', log=False)
+        self.assertEqual(ev['barcodes'], ['614223116013'])
+        self.assertEqual(ev['sources']['barcode'], 'the folder name')
+        ev = self._read('Lateralus (2001) [Vinyl Rip Zomba 614223116014]', log=False)
+        self.assertEqual(ev['barcodes'], [])
+
     def test_log_of_another_rip_is_not_read(self):
         # the log says 300/450/375 sectors; these files are other lengths (another rip's log):
         # its TOC is not the copy's. The files are whole CD sectors, so their own lengths give

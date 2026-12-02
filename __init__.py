@@ -1383,8 +1383,8 @@ def process_album(api, album, metadata, release) -> None:
             return
         rid = pick['cand'].get('id')
         base = verdict.get('album_base')
-        # (pressings your copy proves equally: one of them stays, what they share is yours)
-        if base and str(base) != str(rid) and str(rid) not in (verdict.get('shared_ids') or ()):
+        # (pressings your copy proves equally: album_releases took the earliest of them)
+        if base and str(base) != str(rid):
             # (the album's original release in what your copy was made from, not the edition
             # that scored best: its tags, and every tag but its pressing's)
             plugin_log.decision(op, f'the album\'s original release in what your copy was made from: '
