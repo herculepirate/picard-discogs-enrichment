@@ -678,6 +678,35 @@ def shared_pressing_keys(verdict: dict | None, http, dm) -> list:
     return keys
 
 
+def album_releases(verdict: dict | None, http, dm) -> list:
+    """The album-wide fields of every Discogs release of the album an unproven album is filled
+    from (album_pick's release first, then the other releases of its master your files fit, by
+    TagMender's confidence), for pool_album_wide; the master itself in verdict["album_master"].
+    [] without a pick."""
+    pick = album_pick(verdict)
+    if pick is None:
+        return []
+    first = _details(http, (pick.get('cand') or {}).get('id'))
+    if not first:
+        return []
+    out = [dm.album_wide_only(dm.extract_discogs_fields(first))]
+    master = first.get('master_id')
+    if not master:
+        return out
+    try:
+        verdict['album_master'] = http.get_json(f'https://api.discogs.com/masters/{master}', 'discogs') or {}
+    except Exception:
+        verdict['album_master'] = {}
+    others = [x for x in (verdict or {}).get('scored') or () if x is not pick and x.get('tracks_ok')
+              and (x.get('artist_sim') is None or x['artist_sim'] >= ALBUM_MIN_ARTIST)]
+    others.sort(key=lambda x: -(x.get('confidence') or 0))
+    for x in others:
+        det = _details(http, (x.get('cand') or {}).get('id'))
+        if det and det.get('master_id') == master:
+            out.append(dm.album_wide_only(dm.extract_discogs_fields(det)))
+    return out
+
+
 def album_pick(verdict: dict | None) -> dict | None:
     """The Discogs release of the album an unproven album is filled from (every tag that is not
     the pressing's): one whose tracks fit your files, TagMender at least ALBUM_MIN_CONFIDENCE

@@ -50,6 +50,7 @@ from .discogs_mapping import (
     picker_search_terms,
     pressing_only,
     album_wide_only,
+    pool_album_wide,
     MB_PRESSING_TAGS,
     MEDIA_OF_KIND,
     release_artists_for,
@@ -93,7 +94,7 @@ from .discogs_disc_dialog import CONFIDENT_DISC_SCORE, DiscMappingDialog, auto_m
 from .discogs_evidence import (album_location, contradicts_release, copy_evidence,
                                discid_verdict, evidence_summary, has_copy_evidence, has_scans, match_facts,
                                mb_release_discids, read_copy, search_terms, with_matched_names)
-from .discogs_decide import album_pick, decide, shared_pressing_keys, match_detail, musicbrainz_release_of, proof_rank, release_row, settled_without_scans
+from .discogs_decide import album_pick, album_releases, decide, shared_pressing_keys, match_detail, musicbrainz_release_of, proof_rank, release_row, settled_without_scans
 from .discogs_decide import explain as explain_verdict
 from .discogs_http_bridge import PicardHttp, Worker
 from .discogs_ocr import merge_scans, scans_summary
@@ -867,7 +868,8 @@ def process_album(api, album, metadata, release) -> None:
         if not release_data:
             log.warning('Discogs Enrichment: release detail fetch returned nothing')
             return
-        fields = _shape_fields(extract_discogs_fields(release_data))
+        raw = extract_discogs_fields(release_data)
+        fields = _shape_fields(raw)
         if not settings['import_notes']:
             fields.pop('discogs_notes', None)
         if state['wide']:
@@ -875,6 +877,12 @@ def process_album(api, album, metadata, release) -> None:
             # pressing your copy proves equally agrees on (shared_pressing_keys)
             whole = fields
             fields = album_wide_only(fields)
+            pooled = state.get('pool') or []
+            if len(pooled) > 1:
+                fields = album_wide_only(_shape_fields(pool_album_wide(
+                    [album_wide_only(raw)] + pooled[1:], state.get('album_master'))))
+                plugin_log.decision(op, f'album-wide tags from {len(pooled)} Discogs releases of the album '
+                                        f'together: ' + ', '.join(sorted(k for k in fields if isinstance(fields[k], list))))
             for k in state.get('shared') or ():
                 if k in whole:
                     fields[k] = whole[k]
@@ -996,7 +1004,12 @@ def process_album(api, album, metadata, release) -> None:
 
         def _on_master(master_data):
             if not part_of:
-                fields.update(extract_original_year(master_data))
+                year = extract_original_year(master_data)
+                # (the album's releases pooled: the earliest of their dates, in the master's year,
+                # says more than the year alone)
+                if not (state['wide'] and len(state.get('pool') or ()) > 1 and year
+                        and str(fields.get('originaldate') or '').startswith(year['originalyear'] + '-')):
+                    fields.update(year)
             _prefer_original_date(fields)
             _finish()
 
@@ -1193,6 +1206,10 @@ def process_album(api, album, metadata, release) -> None:
                     v['shared_keys'] = shared_pressing_keys(v, http, _dm)
                 except Exception:
                     log.debug('Discogs Enrichment: shared pressing tags not found', exc_info=True)
+                try:
+                    v['album_releases'] = album_releases(v, http, _dm)
+                except Exception:
+                    log.debug('Discogs Enrichment: the album\'s other releases not read', exc_info=True)
             return v
 
         # fast: what your copy says without its scans (rip log, disc ID, cue, folder name, tags,
@@ -1315,6 +1332,8 @@ def process_album(api, album, metadata, release) -> None:
         rid = pick['cand'].get('id')
         state['wide'] = True
         state['unproven'] = True
+        state['pool'] = verdict.get('album_releases') or []
+        state['album_master'] = verdict.get('album_master') or {}
         state['shared'] = list(verdict.get('shared_keys') or ()) \
             if str(rid) in (verdict.get('shared_ids') or ()) else []
         if state['shared']:

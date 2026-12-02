@@ -138,6 +138,8 @@ CREDIT_ROLE_TO_TAG = {
     'composed by': 'composer',
     'written-by': 'writer',
     'written by': 'writer',
+    'songwriter': 'writer',
+    'remastered by': 'engineer',
     'directed by': 'director',
     'dj mix': 'djmixer',
 }
@@ -150,7 +152,38 @@ NON_PERFORMANCE_ROLES = {
     'liner notes', 'package', 'coordinator', 'layout', 'illustration',
     'illustrations', 'sleeve notes', 'art direction', 'graphic design',
     'lacquer cut by',
+    # jobs, not performances (Discogs credits them beside the players: 564 releases of the
+    # library check's "performer:management", 172 "performer:cover")
+    'management', 'a&r', 'cover', 'technician', 'booking', 'other', 'painting', 'legal',
+    'sleeve', 'graphics', 'public relations', 'design concept', 'crew', 'research',
+    'typography', 'lighting', 'contractor', 'promotion', 'concept', 'liner notes by',
+    'photography by', 'artwork by', 'translated by', 'text by', 'edited by', 'compiled by',
+    'adapted by', 'concept by', 'supervised by', 'logo', 'styling', 'stylist', 'make-up',
+    'hair', 'copyist', 'transcription by', 'mastering', 'lacquer cut', 'calligraphy', 'model',
+    'editor', 'authoring', 'consultant', 'equipment', 'drawing', 'administrator', 'assemblage',
+    'cinematographer', 'tape op', 'grip', 'marketing', 'cameraman', 'cgi artist',
+    'director of photography', 'realization',
 }
+# a role ending so is a job too ("Product Manager", "Creative Director", "Recording Supervisor",
+# "Reissue Producer"; "... By" but who performed or programmed: their performance)
+_JOB_ENDINGS = (' manager', ' director', ' supervisor', ' coordinator', ' producer', ' by', ' assistant',
+                ' editor', ' designer', ' technician', ' operator', ' consultant')
+_PERFORMED = {'performed by', 'programmed by', 'played by', 'sung by', 'vocals by'}
+
+
+def _role_tag(role: str) -> str:
+    """The tag a Discogs credit role goes to: a Picard tag (producer, engineer, writer...),
+    discogs_credit_<role> for a job, else performer:<role>. Discogs hyphenates some roles
+    ("Written-By", "Executive-Producer"): read as spaces."""
+    low = role.lower()
+    spaced = re.sub(r'\s*\([^)]*\)', '', low.replace('-', ' ')).strip()
+    for k in (low, spaced):
+        if k in CREDIT_ROLE_TO_TAG:
+            return CREDIT_ROLE_TO_TAG[k]
+    if low in NON_PERFORMANCE_ROLES or spaced in NON_PERFORMANCE_ROLES or (
+            spaced not in _PERFORMED and spaced.endswith(_JOB_ENDINGS)):
+        return f'discogs_credit_{_slugify(role)}'
+    return f'performer:{low}'
 
 # Discogs `companies[].entity_type_name` -> discogs_company_<slug> suffix.
 # Falls back to a slugified version of the raw entity_type_name for
@@ -205,13 +238,7 @@ def extract_credits(extraartists: list[dict]) -> dict[str, list[str]]:
             role = role.strip()
             if not role:
                 continue
-            role_lower = role.lower()
-            if role_lower in CREDIT_ROLE_TO_TAG:
-                tag = CREDIT_ROLE_TO_TAG[role_lower]
-            elif role_lower in NON_PERFORMANCE_ROLES:
-                tag = f'discogs_credit_{_slugify(role)}'
-            else:
-                tag = f'performer:{role_lower}'
+            tag = _role_tag(role)
             out.setdefault(tag, [])
             for index, existing in enumerate(out[tag]):
                 if fold_for_compare(existing) == fold_for_compare(name):
@@ -2455,6 +2482,15 @@ def holds_more_than_album(release: dict, album_title: str, album_tracks: int) ->
 PRESSING_ONLY_FIELDS = frozenset({'date', 'releasecountry', 'catalognumber', 'label', 'media', 'barcode',
                                   'asin', 'releasestatus', 'totaldiscs', 'disctotal', 'discsubtitle'})
 ALBUM_WIDE_DISCOGS = frozenset({'discogs_master_id', 'discogs_style', 'discogs_genre'})
+# Discogs' companies and credits that are of the album, whichever release lists them: who owns
+# the recording and its songs, where it was recorded and mixed. The others (pressed by, made by,
+# distributed by, licensed to, mastered at - for a record, where its lacquers were cut) are of
+# the one pressing
+ALBUM_WIDE_COMPANIES = frozenset({
+    'copyright', 'phonographic_copyright', 'published_by', 'recorded_at', 'mixed_at',
+    'produced_at', 'engineered_at', 'overdubbed_at', 'remixed_at', 'edited_at', 'produced_for',
+    'recorded_by', 'record_company', 'arranged_for', 'written_at'})
+PRESSING_CREDITS = frozenset({'discogs_credit_lacquer_cut_by'})
 # MusicBrainz's tags of a pressing that is not yours, dropped when Discogs (first) wrote none
 MB_PRESSING_TAGS = ('media', 'catalognumber', 'label', 'barcode', 'releasecountry', 'date', 'asin')
 # what your copy was made from (discogs_kind) as MusicBrainz's media name
@@ -2496,11 +2532,57 @@ def media_of_formats(formats) -> tuple[str, list[str]]:
     return ' + '.join(media), descriptions
 
 
+def is_album_wide(key: str) -> bool:
+    """A Discogs field that is true of the album, not of one pressing: names, genres, styles,
+    the master, the original year, every credit (performers, producer, engineers, artwork,
+    photography, liner notes...) and the album's companies (copyright, publishing, studios)."""
+    if key in PRESSING_ONLY_FIELDS or key in PRESSING_CREDITS:
+        return False
+    if key.startswith('discogs_company_'):
+        return key[len('discogs_company_'):] in ALBUM_WIDE_COMPANIES
+    return not key.startswith('discogs_') or key in ALBUM_WIDE_DISCOGS or key.startswith('discogs_credit_')
+
+
 def album_wide_only(fields: dict) -> dict:
     """FIELDS less what is true of one pressing only: what a release of another pressing than
-    yours may still tell of the album (genre, style, credits, master, original year, names)."""
-    return {k: v for k, v in fields.items()
-            if k not in PRESSING_ONLY_FIELDS and (not k.startswith('discogs_') or k in ALBUM_WIDE_DISCOGS)}
+    yours may still tell of the album (genre, style, credits, companies, master, original year,
+    names)."""
+    return {k: v for k, v in fields.items() if is_album_wide(k)}
+
+
+def pool_album_wide(fields_of_releases: list, master: dict | None = None) -> dict:
+    """The album-wide tags of every release of the album together (each its album_wide_only
+    fields, the best-fitting first): an unproven pressing is no reason to take the album's
+    genres, styles, credits and companies from one release only - The Head And The Heart -
+    Aperture: its Canadian LP, picked, lists one genre and no style; its US LPs list "Folk",
+    "Rock", "Pop" and the copyright holder. A list is every release's values, the most often
+    listed first (as written by the first to list it); a single value the first release's -
+    but the original date and year, the earliest of them (the album's first release).
+    Genres and styles are the MASTER's (Discogs' own of the album) when it lists them: each
+    release's are typed in by hand and stray (Lord Huron - The Cosmic Selector Vol. 1: the
+    master and five releases "Rock / Indie Rock", its cassette "Jazz, Funk / Soul"); the
+    releases' together only when the master lists none."""
+    out, counts, order = {}, {}, {}
+    for fields in fields_of_releases:
+        for k, v in (fields or {}).items():
+            if k in ('originaldate', 'originalyear') and v and str(v) < str(out.get(k) or '9999'):
+                out[k] = v
+            if not isinstance(v, (list, tuple)):
+                out.setdefault(k, v)
+                continue
+            seen = counts.setdefault(k, {})
+            for x in v:
+                f = fold_for_compare(str(x))
+                if f not in seen:
+                    order.setdefault(k, []).append(x)
+                    seen[f] = 0
+                seen[f] += 1
+    for k, values in order.items():
+        out[k] = sorted(values, key=lambda x: -counts[k][fold_for_compare(str(x))])
+    for k, src in (('genre', 'genres'), ('discogs_style', 'styles')):
+        if own := dedupe((master or {}).get(src)):
+            out[k] = own
+    return out
 
 
 def pressing_only(fields: dict) -> dict:

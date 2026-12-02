@@ -114,5 +114,80 @@ class AlbumWide(unittest.TestCase):
                          ['discogs_master_id', 'discogs_style', 'genre', 'originalyear', 'performer:bass'])
 
 
+    def test_credits_and_the_albums_companies_are_the_albums(self):
+        fields = {'discogs_credit_artwork': ['Jane Doe'], 'discogs_credit_lacquer_cut_by': ['RRS'],
+                  'discogs_company_copyright': ['Every Shade Of Music, LLC'],
+                  'discogs_company_phonographic_copyright': ['Every Shade Of Music, LLC'],
+                  'discogs_company_recorded_at': ['Sound City'],
+                  'discogs_company_distributed_by': ['UMG Commercial Services'],
+                  'discogs_company_licensed_to': ['Verve Label Group'],
+                  'discogs_company_mastered_at': ['Sterling Sound'],
+                  'discogs_identifier_matrix_runout': ['602475465928-A RE2'],
+                  'discogs_community_have': '78', 'discogs_uri': 'https://www.discogs.com/release/1'}
+        self.assertEqual(sorted(dm.album_wide_only(fields)),
+                         ['discogs_company_copyright', 'discogs_company_phonographic_copyright',
+                          'discogs_company_recorded_at', 'discogs_credit_artwork'])
+
+    def test_pooled_from_every_release_of_the_album(self):
+        # The Head And The Heart - Aperture: the picked Canadian LP lists one genre, no style,
+        # no copyright; the other releases of its master do
+        ca = {'genre': ['Folk, World, & Country'], 'discogs_master_id': '3840351',
+              'albumartistsort': 'Head And The Heart, The', 'originaldate': '2025-05-09'}
+        us = {'originaldate': '2025-05-02', 'genre': ['Folk, World, & Country'], 'discogs_style': ['Folk'],
+              'discogs_company_copyright': ['Every Shade Of Music, LLC'], 'discogs_master_id': '3840351'}
+        signed = {'genre': ['Rock', 'Pop', 'Folk, World, & Country'], 'discogs_master_id': '3840351'}
+        out = dm.pool_album_wide([ca, us, signed])
+        self.assertEqual(out['genre'], ['Folk, World, & Country', 'Rock', 'Pop'])
+        self.assertEqual(out['discogs_style'], ['Folk'])
+        self.assertEqual(out['discogs_company_copyright'], ['Every Shade Of Music, LLC'])
+        self.assertEqual(out['discogs_master_id'], '3840351')
+        self.assertEqual(out['albumartistsort'], 'Head And The Heart, The')
+        self.assertEqual(out['originaldate'], '2025-05-02')     # (the album's first release)
+
+    def test_genres_and_styles_the_masters_when_it_lists_them(self):
+        # Lord Huron - The Cosmic Selector Vol. 1: the cassette's stray genres stay out
+        cd = {'genre': ['Rock'], 'discogs_style': ['Indie Rock'], 'producer': ['Ben Schneider']}
+        tape = {'genre': ['Jazz', 'Rock', 'Funk / Soul'], 'mixer': ['Lars Stalfors']}
+        out = dm.pool_album_wide([cd, tape], {'genres': ['Rock'], 'styles': ['Indie Rock']})
+        self.assertEqual((out['genre'], out['discogs_style']), (['Rock'], ['Indie Rock']))
+        self.assertEqual((out['producer'], out['mixer']), (['Ben Schneider'], ['Lars Stalfors']))
+        # a master with no style: the releases' (The Head And The Heart - Aperture: "Folk")
+        out = dm.pool_album_wide([cd, {'discogs_style': ['Folk']}], {'genres': ['Folk, World, & Country']})
+        self.assertEqual((out['genre'], out['discogs_style']), (['Folk, World, & Country'], ['Indie Rock', 'Folk']))
+
+    def test_only_the_releases_of_the_picks_master(self):
+        rel = {1: {'id': 1, 'master_id': 9, 'genres': ['Folk, World, & Country']},
+               2: {'id': 2, 'master_id': 9, 'styles': ['Folk']},
+               3: {'id': 3, 'master_id': 7, 'styles': ['Black Metal']}}
+
+        class Http:
+            releases = {str(k): v for k, v in rel.items()}
+
+            def get_json(self, url, host):
+                return {'id': 9, 'genres': ['Folk, World, & Country']}
+        scored = [{'cand': {'id': i}, 'tracks_ok': True, 'confidence': c, 'artist_sim': 1.0, 'title_sim': 1.0}
+                  for i, c in ((1, 100), (2, 74), (3, 90))]
+        got = dd.album_releases({'scored': scored}, Http(), dm)
+        self.assertEqual([sorted(f) for f in got], [['discogs_master_id', 'genre'], ['discogs_master_id', 'discogs_style']])
+
+
+
+class CreditRoles(unittest.TestCase):
+    def test_jobs_are_no_performers(self):
+        credits = [{'name': n, 'role': r} for n, r in (
+            ('Q Prime', 'Management'), ('Ann Exec', 'Executive-Producer'), ('Ben Schneider', 'Written-By'),
+            ('Sam PM', 'Product Manager'), ('Cat Cover', 'Cover'), ('Ted Text', 'Adapted By (Text)'),
+            ('Mark Barry', 'Drums'), ('Ben Schneider', 'Lead Vocals'), ('Pat Prog', 'Programmed By'),
+            ('Kim Strings', 'Strings [Section]'))]
+        got = dm.extract_credits(credits)
+        self.assertEqual(sorted(k for k in got if k.startswith('performer:')),
+                         ['performer:drums', 'performer:lead vocals', 'performer:programmed by', 'performer:strings'])
+        self.assertEqual(got['producer'], ['Ann Exec'])
+        self.assertEqual(got['writer'], ['Ben Schneider'])
+        self.assertIn('discogs_credit_management', got)
+        self.assertIn('discogs_credit_product_manager', got)
+        self.assertIn('discogs_credit_cover', got)
+
+
 if __name__ == '__main__':
     unittest.main()

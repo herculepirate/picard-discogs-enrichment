@@ -242,6 +242,12 @@ def main(argv=None) -> int:
                 sid = r.get('shared_ids') or ()
                 print(f'          album-wide from: {(ap_ or {}).get("cand", {}).get("id", "NONE - no Discogs data")}'
                       + (f'; shared pressing tags {shared}' if shared and str(ap_["cand"].get("id")) in sid else ''))
+                rels = dd.album_releases(r, http, dm) if ap_ else []
+                if len(rels) > 1:
+                    one, pooled = rels[0], dm.pool_album_wide(rels, r.get('album_master'))
+                    gained = sorted(k for k in pooled if pooled[k] != one.get(k))
+                    print(f'          pooled from {len(rels)} releases of the album; more than the one: '
+                          f'{", ".join(gained) or "nothing"}')
         else:
             print(f'[{"copy" if has else "-":7}] {line}')
         if has:
