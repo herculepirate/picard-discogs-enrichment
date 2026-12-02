@@ -372,6 +372,24 @@ class MusicBrainzOriginal(unittest.TestCase):
         self.assertEqual(dd.musicbrainz_original(self._http(rels), 'cd', '', 3)['id'], 'lp')
 
 
+class PressingMarks(unittest.TestCase):
+    """Both tools mark an unproven album both ways (user, 2026-12-02): DISCOGS_PRESSING=unproven and
+    TagMender's TAGMENDER=Partial with its reason; once proven, Partial becomes Resolved."""
+
+    def test_partial_then_resolved(self):
+        import discogs_copy as dc
+        t = {}
+        dc.mark_pressing([(t, None)], True)
+        self.assertEqual(t['tagmender'], 'Partial')
+        self.assertTrue(t['tagmender_reason'].startswith('ambiguous_release: '))
+        dc.mark_pressing([(t, None)], False)
+        self.assertEqual(t['tagmender'], 'Resolved')
+        self.assertNotIn('tagmender_reason', t)
+        other = {'tagmender': 'Resolved'}
+        dc.mark_pressing([(other, None)], False)                # (TagMender's own mark left alone)
+        self.assertEqual(other, {'tagmender': 'Resolved'})
+
+
 class CreditRoles(unittest.TestCase):
     def test_jobs_are_no_performers(self):
         credits = [{'name': n, 'role': r} for n, r in (

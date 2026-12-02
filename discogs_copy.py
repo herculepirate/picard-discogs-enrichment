@@ -57,6 +57,29 @@ HD_FILES = 3
 
 
 # ---- settings --------------------------------------------------------------------------------
+# TagMender's mark of an album whose pressing is not proven (its TAGMENDER / TAGMENDER_REASON, the
+# reason as TagMender's reasons.encode writes it): both tools mark such an album both ways
+# (user, 2026-12-02), so either - and you - finds it again
+TAGMENDER_PARTIAL_REASON = 'ambiguous_release: album known, pressing not established (Discogs Enrichment)'
+
+
+def mark_pressing(targets, unproven: bool) -> None:
+    """TAGMENDER=Partial with its reason on TARGETS ((metadata, index) pairs) while the pressing is
+    unproven; once proven, an earlier Partial mark becomes Resolved (its reason goes). Written as
+    such, never merged."""
+    for target, _index in targets:
+        try:
+            if unproven:
+                target['tagmender'] = 'Partial'
+                target['tagmender_reason'] = TAGMENDER_PARTIAL_REASON
+            elif _get(target, 'tagmender')[:1] == ['Partial']:
+                target['tagmender'] = 'Resolved'
+                if 'tagmender_reason' in target:
+                    del target['tagmender_reason']
+        except Exception:
+            pass
+
+
 def prefs(settings) -> dict:
     g = settings.get if hasattr(settings, 'get') else (lambda k, d=None: settings[k] if k in settings else d)
     mode = str(g('ed_album', 'off') or 'off')

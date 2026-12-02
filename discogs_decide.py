@@ -118,13 +118,18 @@ def other_product(s: dict | None) -> bool:
 
 
 def proven_by_copy(s: dict) -> bool:
-    """Your copy proves this candidate is your pressing: its own barcode (never one typed in
-    notes or written by another tagger), your disc ID (on a Discogs candidate the full "disc
-    TOC" clue, given only through a MusicBrainz release carrying that exact disc ID - never
-    "disc TOC (fuzzy)"), or your own catalogue number (the folder name, notes, rip log, tags
-    as ripped: TagMender's _own_catno_on)."""
-    clues = (s or {}).get('clues') or {}
-    return bool(s and (mc.barcode_proves(s) or 'disc TOC' in clues or mc._own_catno_on(s)))
+    """Your copy proves this candidate is your pressing (PRF-1): TagMender's own rule
+    (tm_match_core.copy_proves) - your disc ID, your own barcode or a download's shop link, a matrix
+    read off your disc, or your own catalogue number; never a candidate your copy contradicts."""
+    return bool(mc.copy_proves(s))
+
+
+def proof_rank(s: dict | None) -> int:
+    """How strongly your copy proves this candidate (TagMender's copy_proves): 3 your disc ID,
+    2 your barcode (or a download's shop link, a matrix read off your disc), 1 your catalogue
+    number, 0 nothing. A disc ID names one disc's exact layout; a barcode one product; a
+    catalogue number is often shared by a label's pressings in several countries."""
+    return mc.copy_proves(s) if s else 0
 
 
 def musicbrainz_proven(verdict: dict | None, album: dict | None, mb_facts: dict | None) -> str:
@@ -150,20 +155,6 @@ def musicbrainz_proven(verdict: dict | None, album: dict | None, mb_facts: dict 
     if catnos and any(_same_code(c, x) for c in ev.get('catnos') or () for x in catnos):
         return 'your catalogue number is on it'
     return ''
-
-
-def proof_rank(s: dict | None) -> int:
-    """How strongly your copy proves this candidate: 3 your disc ID (through a MusicBrainz
-    release carrying it exactly), 2 your barcode, 1 your catalogue number, 0 nothing. A disc ID
-    names one disc's exact layout; a barcode one product; a catalogue number is often shared
-    by a label's pressings in several countries."""
-    if not s:
-        return 0
-    if 'disc TOC' in (s.get('clues') or {}):
-        return 3
-    if mc.barcode_proves(s):
-        return 2
-    return 1 if mc._own_catno_on(s) else 0
 
 
 def musicbrainz_release_of(http, verdict: dict, album: dict, mb_release_id: str = '', linked=()) -> str:

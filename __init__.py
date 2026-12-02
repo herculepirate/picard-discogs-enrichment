@@ -105,7 +105,7 @@ from .discogs_albumartist import apply_to_late_file as _aa_late_file
 from .discogs_albumartist import settle as settle_album_artist
 from .discogs_latin import english_names, is_name_tag
 from .discogs_copy import refresh as refresh_copy, refresh_late as _copy_late, write_lrc
-from .discogs_copy import _folder as _album_folder_of
+from .discogs_copy import _folder as _album_folder_of, mark_pressing
 from .discogs_kind import copy_kind, kind_against
 from . import discogs_activity as activity
 from . import discogs_busy_ui as busy_ui
@@ -513,10 +513,14 @@ def _drop_mb_pressing(album, metadata, op, written: set, kind) -> None:
     its pressing details (catalogue number, label, barcode, country, release date) go where
     Discogs wrote none; Media is your copy's."""
     gone = [k for k in MB_PRESSING_TAGS if k not in written and k != 'media' and metadata.getall(k)]
+    # (the user, 2026-12-02: an unproven album's Date is the album's original date, never none)
+    original = (metadata.getall('originaldate') or metadata.getall('originalyear') or [''])[0]
     for target, _index in _album_metadata_targets(album, metadata):
         for k in gone:
             try:
-                if k in target:
+                if k == 'date' and original:
+                    target['date'] = original
+                elif k in target:
                     del target[k]
             except Exception:
                 pass
@@ -922,6 +926,9 @@ def process_album(api, album, metadata, release) -> None:
                 except Exception:
                     log.error('Discogs Enrichment: tagging the whole release failed', exc_info=True)
             disc_count = release_disc_count(release_data)
+            if state.get('unproven') and (fields.get('originaldate') or fields.get('originalyear')):
+                # (the user, 2026-12-02: an unproven album's Date is the album's original date)
+                fields['date'] = fields.get('originaldate') or fields.get('originalyear')
             before = {k: list(metadata.getall(k)) for k in fields}
 
             # Writing to the album metadata alone is not enough. Picard builds
@@ -959,6 +966,7 @@ def process_album(api, album, metadata, release) -> None:
 
             if state['mb_foreign']:
                 _drop_mb_pressing(album, metadata, op, set(fields), state['kind'])
+            mark_pressing(targets, bool(state.get('unproven')))
             changed = {k: (before.get(k), list(metadata.getall(k)))
                        for k in fields if list(metadata.getall(k)) != before.get(k)}
             plugin_log.event(op, f'applied {len(changed)} of {len(fields)} field(s) '
@@ -1085,6 +1093,10 @@ def process_album(api, album, metadata, release) -> None:
     def _start():
         state['decided'] = True           # (the link or the search applies now, not the early one)
         ev = state['ev']
+        if not state.get('mb_proven'):
+            # PRF-1: MusicBrainz's link or a search hit is no proof of your pressing - every tag of
+            # the album but the pressing's (the audit's fallback leak, 2026-12-02)
+            state['wide'] = state['unproven'] = True
         # your copy's barcode and catalogue number first, the MusicBrainz release's otherwise
         terms = search_terms(_mb_match_facts(metadata), ev)
         if not linked_id:
@@ -1102,7 +1114,11 @@ def process_album(api, album, metadata, release) -> None:
                 _search(terms['barcode'], terms['catalog_number'])
                 return
             if state['early'] == str(linked_id):
-                return                    # (applied when the album loaded; nothing of your copy against it)
+                if not state.get('wide'):
+                    return                # (applied when the album loaded; your copy proves its release)
+                # (PRF-1: applied in full when the album loaded; nothing proves it - album-wide only)
+                _withdraw_applied(album, metadata, op, state['early'])
+                state['early'] = None
             against = kind_against(*state['kind'], release_data)
             if against:
                 plugin_log.decision(op, f'not using the MusicBrainz link: {against} \u2014 searching '
@@ -1394,6 +1410,9 @@ def process_album(api, album, metadata, release) -> None:
         pick = album_pick(verdict)
         if pick is None:
             plugin_log.decision(op, 'no Discogs release of the album fits your files: no Discogs data')
+            if not mb_proven:
+                mark_pressing(_album_metadata_targets(album, metadata), True)
+                _refresh_album_ui(album)
             return
         rid = pick['cand'].get('id')
         base = verdict.get('album_base')
@@ -1463,6 +1482,7 @@ def process_album(api, album, metadata, release) -> None:
                 plugin_log.event(op, f'your scans and documents: {scanned}')
             state['ev'] = ev
             state['loc'] = loc
+            state['mb_proven'] = (verdict or {}).get('mb_proven') or ''
             plugin_log.event(op, f'your copy ("{loc["album_folder"]}"): ' + '; '.join(evidence_summary(ev)))
             dverdict = discid_verdict(ev, mb_discids)
             if dverdict == 'agrees':
