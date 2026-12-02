@@ -45,7 +45,31 @@ def _late_names(func: ast.FunctionDef) -> list[str]:
     return sorted(out)
 
 
+def _calls_before_def(func: ast.FunctionDef) -> list[str]:
+    """Calls FUNC makes itself (not inside its nested functions) to one of its nested functions
+    defined further down: unbound when the call runs (process_album called _album_only for a moved
+    album before defining it, 0.17.14)."""
+    defs = {n.name: n.lineno for n in func.body if isinstance(n, ast.FunctionDef)}
+    out, todo = [], list(func.body)
+    while todo:
+        n = todo.pop()
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
+            continue
+        if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and defs.get(n.func.id, 0) > n.lineno:
+            out.append(f'{n.func.id} called at line {n.lineno}, defined at {defs[n.func.id]}')
+        todo.extend(ast.iter_child_nodes(n))
+    return sorted(out)
+
+
 class Closures(unittest.TestCase):
+    def test_no_nested_function_is_called_before_its_definition(self):
+        found = []
+        for path in sorted(SRC.parent.glob('*.py')):
+            for func in ast.walk(ast.parse(path.read_text())):
+                if isinstance(func, ast.FunctionDef):
+                    found += [f'{path.name} {func.name}: {x}' for x in _calls_before_def(func)]
+        self.assertEqual(found, [])
+
     def test_no_callback_reads_a_name_bound_after_an_early_return(self):
         found = []
         for path in sorted(SRC.parent.glob('*.py')):

@@ -104,6 +104,8 @@ class Http:
             if conn is None:
                 cls = http.client.HTTPSConnection if u.scheme == 'https' else http.client.HTTPConnection
                 conn = self.conns[key] = cls(u.netloc, timeout=30)
+                if hasattr(tr, 'ipv4_first'):
+                    conn._create_connection = tr.ipv4_first     # (NET-1: IPv4 first, code only)
             try:
                 conn.request('GET', path, headers=headers)
                 r = conn.getresponse()

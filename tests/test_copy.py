@@ -199,11 +199,13 @@ class GroupingFollowsTheCopy(unittest.TestCase):
                     on_disk_grouping=['HD Audio'])
         self.assertEqual(m.getall('grouping'), ['Vinyl Rip'])
 
-    def test_compilation_before_the_mark(self):
+    def test_compilation_and_the_mark_both(self):
+        # (user, 2026-12-02: a Various Artists hi-res album - Grouping "Compilation" and "HD Audio",
+        # neither lost; the compilation first, TagMender's order)
         m = Meta(album=['X'], albumartist=['Various Artists'], musicbrainz_albumartistid=[VA],
                  grouping=['HD Audio'])
         dc.apply_to(m, '/m/01.flac', prefs(ed_album='off', comp_grouping=True), dict(NO_FACTS, mark='HD Audio'))
-        self.assertEqual(m.getall('grouping'), ['Compilation'])
+        self.assertEqual(m.getall('grouping'), ['Compilation', 'HD Audio'])
 
     def test_vinyl_from_the_copy_itself(self):
         """VIN-10: a needle-drop picture makes a vinyl rip of a release MusicBrainz lists as CD."""

@@ -760,13 +760,23 @@ def album_releases(verdict: dict | None, http, dm, kind: str = '', prefer: str =
     others = [x for x in (verdict or {}).get('scored') or () if x is not pick and x.get('tracks_ok')
               and (x.get('artist_sim') is None or x['artist_sim'] >= ALBUM_MIN_ARTIST)]
     others.sort(key=lambda x: -(x.get('confidence') or 0))
+    # CRD-2: the credits the other releases scope to their tracks, on the base's tracks by title
+    titles = [t.get('title') for t in dm.audio_track_entries(base)]
+    per_track = [{} for _ in titles]
+
     def add(det):
         if det and det.get('master_id') == master and det.get('id') not in seen \
                 and len(out) < mc.POOL_LOOKUPS:
             seen.add(det.get('id'))
             # (edition credits - remastering, mastering, lacquer cut - of the base only)
-            out.append(dm.album_wide_only(dm.extract_discogs_fields(
-                det if det is base else dm.without_edition_credits(det))))
+            release = det if det is base else dm.without_edition_credits(det)
+            fields = dm.extract_discogs_fields(release)
+            if det is not base:
+                mine, wide = dm.pooled_track_credits(titles, [release])
+                for into, more in zip(per_track, mine):
+                    dm.add_credit_names(into, more)
+                dm.add_credit_names(fields, wide)       # (none of its tracks yours: album-wide)
+            out.append(dm.album_wide_only(fields))
 
     for det in [base, first] + [_details(http, (x.get('cand') or {}).get('id')) for x in others]:
         add(det)
@@ -786,6 +796,8 @@ def album_releases(verdict: dict | None, http, dm, kind: str = '', prefer: str =
             det = _details(http, rid)
             if det and (not n or mc.discogs_audio_tracks(det) == n):
                 add(det)
+    # (parse_discs of the base adds them to its tracks: the album's credits, none lost)
+    dm.remember_pooled_credits(base.get('id'), per_track, dm.pool_album_wide(out))
     return out
 
 

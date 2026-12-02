@@ -83,8 +83,8 @@ DEFAULTS: dict[str, Any] = {
     'mark_grouping': True,
     'vinyl_comment': True,
     'comments': 'keep',
-    'comp_extra_flags': False,
-    'comp_grouping': False,
+    'comp_extra_flags': True,      # (user, 2026-12-02: ITUNESCOMPILATION=1, COMP=1 on VA albums)
+    'comp_grouping': True,         # (Grouping "Compilation" on VA albums, beside a copy mark)
     'comp_single_artist': False,
     'genre_max': 5,
     'genre_map': '',

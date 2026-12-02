@@ -89,8 +89,8 @@ def prefs(settings) -> dict:
         'grouping': bool(g('mark_grouping', True)),
         'vinyl_comment': bool(g('vinyl_comment', True)),
         'comments': str(g('comments', 'keep') or 'keep'),
-        'comp_extra_flags': bool(g('comp_extra_flags', False)),
-        'comp_grouping': bool(g('comp_grouping', False)),
+        'comp_extra_flags': bool(g('comp_extra_flags', True)),
+        'comp_grouping': bool(g('comp_grouping', True)),
         'comp_single_artist': bool(g('comp_single_artist', False)),
         'genre_max': int(g('genre_max', 5) or 0),
         'genre_map': parse_map(g('genre_map', '') or ''),
@@ -336,8 +336,10 @@ def apply_to(m, path: str, p: dict, facts: dict, previous_edition: str = '',
         if current != yours:                      # (a mark written before: your own comes back)
             _put(m, 'grouping', yours, changed)
     elif free and (p['grouping'] or p['comp_grouping']):
-        if not wanted and p['grouping'] and facts.get('mark'):
-            wanted = [facts['mark']]
+        if p['grouping'] and facts.get('mark'):
+            # (user, 2026-12-02: a Various Artists album that is also hi-res, a vinyl or a tape rip
+            # keeps both marks - "Compilation" and "HD Audio" - neither lost)
+            wanted = list(wanted or []) + [facts['mark']]
         if wanted and current != list(wanted):
             _put(m, 'grouping', list(wanted), changed)
         elif not wanted and current:              # (the copy is no longer HD / vinyl / tape)

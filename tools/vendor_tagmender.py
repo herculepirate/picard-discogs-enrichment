@@ -63,6 +63,7 @@ ALIASES = {"exclusions": "ex", "match_albums": "ma", "engine": "engine", "tagio"
 ROOTS = {
     "ma": [
         "read_album", "with_reading",                   # the folder read as TagMender reads it
+        "ipv4_first",                                   # NET-1: a site's IPv4 addresses tried first
         "folder_reading", "rip_logs", "log_tocs", "cue_tocs", "cdtoc_tag_toc", "mb_discid",
         "ctdb_toc", "rip_log_year", "sacd_marks", "vinyl_marks", "enhanced_marks",
         "copy_vinyl",                                   # VIN-10: your copy is a vinyl rip (Grouping)
@@ -178,7 +179,7 @@ OVERRIDES = {
 STDLIB = {
     "__future__", "argparse", "ast", "base64", "bisect", "collections", "contextlib", "contextvars",
     "copy", "csv", "dataclasses", "datetime", "difflib", "fnmatch", "functools", "glob", "hashlib",
-    "heapq", "html", "http", "io", "itertools", "json", "logging", "marshal", "math", "mimetypes",
+    "heapq", "html", "http", "socket", "io", "itertools", "json", "logging", "marshal", "math", "mimetypes",
     "os", "pathlib", "queue", "random", "re", "shlex", "shutil", "signal", "sqlite3", "statistics",
     "string", "struct", "subprocess", "sys", "tempfile", "textwrap", "threading", "time",
     "traceback", "typing", "unicodedata", "urllib", "uuid", "zipfile", "zlib",

@@ -531,6 +531,32 @@ def _drop_mb_pressing(album, metadata, op, written: set, kind) -> None:
                                 f'yours): {", ".join(gone)}')
 
 
+def _date_rank(d: str) -> str:
+    """A date to order by: a full date before a year alone in the same year, none last."""
+    d = str(d or '').strip()
+    return (d + '-99-99')[:10] if re.match(r'[1-9]\d{3}', d) else '9999-99-99'
+
+
+def _earliest_original(targets, fields: dict, metadata) -> None:
+    """DAT-6 (TagMender's rule, user 2026-12-02): an unproven album's Original Date and Date are
+    the earliest the album is known by - MusicBrainz's release group or the pooled Discogs releases,
+    the full date where one is known (The Head And The Heart - Aperture: 2025-05-02 of its US
+    releases, not the 2025-05-09 MusicBrainz's matched release carries)."""
+    known = [str(v) for v in (fields.get('originaldate'), *metadata.getall('originaldate')) if v]
+    if not known:
+        return
+    best = min(known, key=_date_rank)
+    if _date_rank(best).startswith('9999'):
+        return
+    for target, _index in targets:
+        try:
+            target['originaldate'] = best
+            target['originalyear'] = best[:4]
+            target['date'] = best
+        except Exception:
+            pass
+
+
 def _forget_applied(album) -> None:
     _APPLIED_BY_ALBUM.pop(id(album), None)
 
@@ -974,6 +1000,8 @@ def process_album(api, album, metadata, release) -> None:
             if state['mb_foreign']:
                 _drop_mb_pressing(album, metadata, op, set(fields), state['kind'])
             mark_pressing(targets, bool(state.get('unproven')) and not state.get('mb_proven'))
+            if state.get('unproven') and not state.get('mb_proven'):
+                _earliest_original(targets, fields, metadata)
             changed = {k: (before.get(k), list(metadata.getall(k)))
                        for k in fields if list(metadata.getall(k)) != before.get(k)}
             plugin_log.event(op, f'applied {len(changed)} of {len(fields)} field(s) '
@@ -1104,6 +1132,10 @@ def process_album(api, album, metadata, release) -> None:
             # PRF-1: MusicBrainz's link or a search hit is no proof of your pressing - every tag of
             # the album but the pressing's (the audit's fallback leak, 2026-12-02)
             state['wide'] = state['unproven'] = True
+        elif not linked_id:
+            # (your copy proves the MusicBrainz release, which links no Discogs release: a search
+            # hit is still no proof of a Discogs pressing - album-wide only, MusicBrainz's kept)
+            state['wide'] = True
         # your copy's barcode and catalogue number first, the MusicBrainz release's otherwise
         terms = search_terms(_mb_match_facts(metadata), ev)
         if not linked_id:
@@ -1140,10 +1172,11 @@ def process_album(api, album, metadata, release) -> None:
         _start()
         return
     paths = [f.filename for f in album.iterfiles() if getattr(f, 'filename', None)]
-    if not paths:
+    # (no files yet - an album files are moved to loads before they arrive: decided below, once
+    # every helper is defined - _album_only is further down)
+    no_files = not paths
+    if no_files:
         plugin_log.detail(op, 'no files on the album yet \u2014 the folder is not read')
-        _start()
-        return
 
     def _kind_job():
         with _reading_once():               # (each file read once: copy_kind reads them several ways)
@@ -1179,8 +1212,9 @@ def process_album(api, album, metadata, release) -> None:
             return
         client.get_release(str(linked_id), _guard_async(_on_early))
 
-    Worker.shared('copy').submit(_kind_job, activity.wrap(album, 'reading what your copy is', _kind_done,
-                                                          busy_title))
+    if not no_files:
+        Worker.shared('copy').submit(_kind_job, activity.wrap(album, 'reading what your copy is', _kind_done,
+                                                              busy_title))
     mb_discids = mb_release_discids(release)
     mb_facts = _mb_match_facts(metadata)
     all_linked = mb_linked_discogs_ids(release or {})
@@ -1525,12 +1559,12 @@ def process_album(api, album, metadata, release) -> None:
                     album, verdict['mb_release'], loc, op,
                     why=f'your copy proves Discogs release {rid} ({explain_verdict(best)}), and '
                         f'MusicBrainz has it as release {verdict["mb_release"]}',
-                    proof=f'your copy proves its Discogs pressing {rid}'):
+                    proof=f'your copy proves its Discogs pressing {rid}', verdict=verdict):
                 return
             if not state.get('mb_proven') and verdict.get('mb_by_barcode') and settings['move_to_discid_release'] \
                     and _move_to_release(album, verdict['mb_by_barcode'], loc, op,
                                          why=f'your barcode is on MusicBrainz release {verdict["mb_by_barcode"]}',
-                                         proof='your barcode is on it'):
+                                         proof='your barcode is on it', verdict=verdict):
                 # (P4: your copy's own barcode - a download's shop UPC too - names its MusicBrainz release,
                 # as a disc ID does: Lord Huron - The Cosmic Selector Vol. 1)
                 return
@@ -1551,7 +1585,8 @@ def process_album(api, album, metadata, release) -> None:
                 _apply(rid, f'Discogs release {rid}: {verdict["why"][0]}; also possible: {rest} '
                             f'(Search Discogs… to choose another)')
             elif status == 'move' and settings['move_to_discid_release'] \
-                    and _move_to_release(album, verdict['move_to'], loc, op, proof='your disc ID is on it'):
+                    and _move_to_release(album, verdict['move_to'], loc, op, proof='your disc ID is on it',
+                                         verdict=verdict):
                 return
             elif status == 'move' and best and proof_rank(best) == 3:
                 # (not moved: the Discogs release your disc ID proves is still yours)
@@ -1596,6 +1631,20 @@ def process_album(api, album, metadata, release) -> None:
             state['yours'] = True
             _apply(rid, f'you chose Discogs release {rid}', True)
         queue_picker(album, title, why, rows, details, client, _chosen)
+
+    busy = None                             # (the job's activity, started below when there is a job)
+    if no_files:
+        carried = _MOVE_VERDICT.get(getattr(album, 'id', '') or '')
+        if state.get('mb_proven') and carried is not None and not linked_id:
+            # (moved here on proof, and MusicBrainz links no Discogs release: the decision made
+            # before the move - its album-wide pool - not a search's score (Lord Huron - The
+            # Cosmic Selector Vol. 1: nothing written; Low Roar - 0: a search hit written in full)
+            carried['mb_proven'] = state['mb_proven']
+            _album_only(carried, f'moved to the MusicBrainz release your copy proves '
+                                 f'({state["mb_proven"]}); it links no Discogs release')
+        else:
+            _start()
+        return
 
     # busy from now: the job waits its turn behind other albums' scans
     busy = activity.start(album, 'waiting its turn behind other albums', busy_title)
@@ -1878,9 +1927,11 @@ MOVE_AGAIN_AFTER = 120.0
 # Discogs pressing your copy proves) - the reloaded album is proven by it (Lord Huron - Vide Noir,
 # Low Roar - 0, Living Mirage: re-tagged as unproven after the move, 0.17.11)
 _MOVE_PROOF: dict = {}
+# {release: the decision made before the move} - the album-wide pool for the reloaded album
+_MOVE_VERDICT: dict = {}
 
 
-def _move_to_release(album, mbid, loc, op, why: str = '', proof: str = '') -> bool:
+def _move_to_release(album, mbid, loc, op, why: str = '', proof: str = '', verdict=None) -> bool:
     """Your copy is MusicBrainz release MBID, not the one Picard matched (your disc ID is on it,
     or the pressing your copy proves is): the album's files go to it and the album left empty is
     removed. That release then loads, and is looked up afresh. Each file goes to its own track
@@ -1898,6 +1949,8 @@ def _move_to_release(album, mbid, loc, op, why: str = '', proof: str = '') -> bo
     _MOVED[(folder, mbid)] = now
     if proof:
         _MOVE_PROOF[mbid] = proof
+        if verdict is not None:
+            _MOVE_VERDICT[mbid] = verdict
     tagger = album.tagger
     why = why or f'your disc ID is on MusicBrainz release {mbid}'
     plugin_log.decision(op, f'{why}, not the one Picard matched ({getattr(album, "id", "")}): moving '
@@ -2642,8 +2695,8 @@ class DiscogsOptionsPage(OptionsPage):
         self.vinyl_comment_checkbox.setChecked(True)
         self.comments_remove_checkbox.setChecked(False)
         self.comp_single_checkbox.setChecked(False)
-        self.comp_flags_checkbox.setChecked(False)
-        self.comp_grouping_checkbox.setChecked(False)
+        self.comp_flags_checkbox.setChecked(True)      # (user, 2026-12-02: on for VA albums)
+        self.comp_grouping_checkbox.setChecked(True)
         self.genre_max_spin.setValue(5)
         self.genre_map_edit.setPlainText('')
         self.lyrics_lrc_checkbox.setChecked(False)

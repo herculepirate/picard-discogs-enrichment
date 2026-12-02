@@ -609,6 +609,101 @@ def _with_track_credits(entry, scope, release) -> dict:
     return dict(entry, **{'~discogs_credits': credits}) if credits else entry
 
 
+# ---------------------------------------------------------------------------
+# CRD-2: the credits other releases of the album scope to their tracks
+# ---------------------------------------------------------------------------
+
+def audio_track_entries(release) -> list[dict]:
+    """A release's tracks as parse_discs lists them (every disc's, in order)."""
+    return [t for disc in _parse_discs(release) for t in disc.get('tracks') or () if isinstance(t, dict)]
+
+
+def _bare_title_key(title) -> str:
+    return _title_key(re.sub(r'\s*[\[(][^\])]*[\])]', '', str(title or '')))
+
+
+def add_credit_names(into: dict, credits: dict) -> None:
+    for tag, names in (credits or {}).items():
+        into[tag] = dedupe(list(into.get(tag) or ()) + list(names or ()))
+
+
+def pooled_track_credits(titles, releases) -> tuple[list[dict], dict]:
+    """CRD-2 (user, 2026-12-02: every credit the album's releases give is kept): the credits each
+    of RELEASES (other releases of the album, pooled - each already without its edition credits)
+    scopes to its tracks, placed on YOUR tracks (TITLES, in order): each named track of that
+    release on the track of the same title (its exact title, then without bracketed remarks; a
+    release of as many tracks as TITLES, else the same place), so a vinyl's "B3" finds your
+    track 5. A credit none of whose tracks is among yours is album-wide (one naming no position
+    of its own release stays left off, CRD-1; a video disc's role, CRD-1b, too). Returns
+    ([{tag: [names]} per title - the scoped names only], {tag: [names]} album-wide)."""
+    titles = list(titles or ())
+    exact, bare = {}, {}
+    for i, title in enumerate(titles):
+        exact.setdefault(_title_key(title), i)
+        bare.setdefault(_bare_title_key(title), i)
+    per: list[dict] = [{} for _ in titles]
+    wide: dict = {}
+    for release in releases or ():
+        scope = track_credit_scope(release)
+        if not scope or not scope[1]:
+            continue
+        tracks = audio_track_entries(release)
+        same_count = len(tracks) == len(titles)
+
+        def yours(index, entry):
+            got = exact.get(_title_key(entry.get('title')))
+            if got is None:
+                got = bare.get(_bare_title_key(entry.get('title')))
+            if got is None and same_count:
+                got = index
+            return got
+        for credit, names in scope[1]:
+            one = (scope[0], [(credit, names)], [])
+            placed = False
+            for index, entry in enumerate(tracks):
+                if not track_credits(entry, one, release):
+                    continue
+                at = yours(index, entry)
+                if at is not None:
+                    add_credit_names(per[at], extract_credits([credit]))
+                    placed = True
+            if not placed:
+                add_credit_names(wide, extract_credits([credit]))
+    return per, wide
+
+
+def merge_track_credits(own: dict | None, scoped: dict | None, album: dict | None = None) -> dict:
+    """CRD-2: a track's credits (OWN, its release's: each tag with that release's album-wide names
+    beside its own) with the names other releases scope to it (SCOPED): a tag SCOPED names gets the
+    album's names of that tag (ALBUM: the album-wide fields), then OWN's, then SCOPED's - the
+    track's tag replaces the album's, so none of the album's is lost on it."""
+    out = {k: list(v) for k, v in (own or {}).items()}
+    for tag, names in (scoped or {}).items():
+        values = album.get(tag) if isinstance(album, dict) else None
+        values = values if isinstance(values, list) else [values] if values else []
+        out[tag] = dedupe(list(values) + list(out.get(tag) or ()) + list(names or ()))
+    return out
+
+
+# CRD-2: {release id: ([scoped credits per track of parse_discs], album-wide fields)} - what the
+# album's other releases scope to the tracks of the release an album is tagged from (its base);
+# parse_discs adds them to that release's tracks
+_POOLED_CREDITS: dict[str, tuple] = {}
+
+
+def remember_pooled_credits(release_id, per_track, album=None) -> None:
+    if len(_POOLED_CREDITS) > 500:
+        _POOLED_CREDITS.clear()
+    if any(per_track or ()):
+        _POOLED_CREDITS[str(release_id)] = (list(per_track), dict(album or {}))
+    else:
+        _POOLED_CREDITS.pop(str(release_id), None)
+
+
+def pooled_credits_for(release_id) -> tuple | None:
+    return _POOLED_CREDITS.get(str(release_id))
+
+
 def extract_company_credits(companies: list[dict]) -> dict[str, list[str]]:
     """Map Discogs companies (pressing plant, mastering studio, distributor,
     etc.) onto discogs_company_<slug> supplementary fields.
@@ -1364,14 +1459,28 @@ def extract_remaining_release_fields(release: dict[str, Any]) -> dict[str, str |
 def parse_discs(release: dict[str, Any]) -> list[dict]:
     """Split a Discogs tracklist into discs (_parse_discs), each track that a
     credit scoped to its tracks names (CRD-1) carrying those credits as
-    "~discogs_credits" - mapped by extract_track_fields(). Such a track is a
-    copy of the release's entry; the release itself is never changed."""
+    "~discogs_credits" - mapped by extract_track_fields() -, with the credits
+    the album's other releases scope to it (CRD-2: remember_pooled_credits).
+    Such a track is a copy of the release's entry; the release itself is
+    never changed."""
     discs = _parse_discs(release)
     scope = track_credit_scope(release)
-    if not scope:
-        return discs
-    for disc in discs:
-        disc['tracks'] = [_with_track_credits(entry, scope, release) for entry in disc['tracks']]
+    if scope:
+        for disc in discs:
+            disc['tracks'] = [_with_track_credits(entry, scope, release) for entry in disc['tracks']]
+    pooled = pooled_credits_for((release or {}).get('id')) if isinstance(release, dict) else None
+    if pooled and len(pooled[0]) == sum(len(d.get('tracks') or ()) for d in discs):
+        # CRD-2: the credits the album's other releases scope to these tracks (remember_pooled_credits)
+        per = iter(pooled[0])
+        for disc in discs:
+            tracks = []
+            for entry in disc['tracks']:
+                more = next(per)
+                if more and isinstance(entry, dict):
+                    entry = dict(entry, **{'~discogs_credits': merge_track_credits(
+                        entry.get('~discogs_credits'), more, pooled[1])})
+                tracks.append(entry)
+            disc['tracks'] = tracks
     return discs
 
 
