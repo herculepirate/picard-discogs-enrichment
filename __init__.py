@@ -94,7 +94,7 @@ from .discogs_disc_dialog import CONFIDENT_DISC_SCORE, DiscMappingDialog, auto_m
 from .discogs_evidence import (album_location, contradicts_release, copy_evidence,
                                discid_verdict, evidence_summary, has_copy_evidence, has_scans, match_facts,
                                mb_release_discids, read_copy, search_terms, with_matched_names)
-from .discogs_decide import album_pick, album_releases, decide, shared_pressing_keys, match_detail, musicbrainz_release_of, proof_rank, release_row, settled_without_scans
+from .discogs_decide import album_pick, album_releases, musicbrainz_original, decide, shared_pressing_keys, match_detail, musicbrainz_release_of, proof_rank, release_row, settled_without_scans
 from .discogs_decide import explain as explain_verdict
 from .discogs_http_bridge import PicardHttp, Worker
 from .discogs_ocr import merge_scans, scans_summary
@@ -880,7 +880,7 @@ def process_album(api, album, metadata, release) -> None:
             pooled = state.get('pool') or []
             if len(pooled) > 1:
                 fields = album_wide_only(_shape_fields(pool_album_wide(
-                    [album_wide_only(raw)] + pooled[1:], state.get('album_master'))))
+                    [album_wide_only(raw)] + pooled, state.get('album_master'))))
                 plugin_log.decision(op, f'album-wide tags from {len(pooled)} Discogs releases of the album '
                                         f'together: ' + ', '.join(sorted(k for k in fields if isinstance(fields[k], list))))
             for k in state.get('shared') or ():
@@ -1206,8 +1206,18 @@ def process_album(api, album, metadata, release) -> None:
                     v['shared_keys'] = shared_pressing_keys(v, http, _dm)
                 except Exception:
                     log.debug('Discogs Enrichment: shared pressing tags not found', exc_info=True)
+                prefer = ''
+                if first == 'mb':
+                    # MusicBrainz preferred: the album's original in what your copy was made from
+                    # on MusicBrainz, and the Discogs release it links is the Discogs base
+                    try:
+                        v['mb_original'] = musicbrainz_original(http, getattr(album, 'id', '') or '',
+                                                                (kind or ('', ''))[0], len(v.get('copy_titles') or ()))
+                        prefer = v['mb_original'].get('discogs') or ''
+                    except Exception:
+                        log.debug('Discogs Enrichment: the MusicBrainz original not found', exc_info=True)
                 try:
-                    v['album_releases'] = album_releases(v, http, _dm)
+                    v['album_releases'] = album_releases(v, http, _dm, (kind or ('', ''))[0], prefer)
                 except Exception:
                     log.debug('Discogs Enrichment: the album\'s other releases not read', exc_info=True)
             return v
@@ -1308,6 +1318,37 @@ def process_album(api, album, metadata, release) -> None:
             plugin_log.decision(op, 'the MusicBrainz release Picard matched is another pressing than yours: '
                                     'it fills only what is true of the album, none of its pressing details')
 
+    def _apply_mb_pool(pool):
+        """The release-level credits of the release group's other releases (musicbrainz_original's
+        pool), mapped as Picard maps a release's own: added to every one of the album's tags."""
+        if not pool:
+            return
+        try:
+            from picard.mbjson import _relations_to_metadata
+            from picard.metadata import Metadata
+        except Exception:
+            return
+        added = {}
+        for rels in pool:
+            one = Metadata()
+            try:
+                _relations_to_metadata(list(rels), one, entity='release')
+            except Exception:
+                log.debug('Discogs Enrichment: a MusicBrainz release\'s credits not mapped', exc_info=True)
+                continue
+            for k in one.keys():
+                for v in one.getall(k):
+                    if v not in added.setdefault(k, []):
+                        added[k].append(v)
+        if not added:
+            return
+        for target, _index in _album_metadata_targets(album, metadata):
+            for k, values in added.items():
+                for v in values:
+                    target.add_unique(k, v)
+        plugin_log.decision(op, f'MusicBrainz credits of {len(pool)} other release(s) of the album added: '
+                                f'{", ".join(sorted(k for k in added if not k.startswith("~")))}')
+
     def _album_only(verdict, why=None):
         """No pressing your copy can be is proven - none fits it (ruled out), or nothing tells the
         pressings apart: every tag that is not the pressing's is written all the same (credits,
@@ -1318,11 +1359,22 @@ def process_album(api, album, metadata, release) -> None:
         if _yours_now():
             return
         plugin_log.decision(op, f'{why or verdict["why"][0]}: no Discogs pressing proven for your copy')
-        if first == 'mb' and state['early'] and not verdict.get('ruled_out'):
-            plugin_log.decision(op, f'Discogs release {state["early"]} stays: MusicBrainz links it to the '
-                                    f'release Picard matched, and MusicBrainz is preferred')
-            return
-        if _mb_not_yours():
+        if first == 'mb':
+            # MusicBrainz preferred (user, 2026-12-02): the album is the release group's original
+            # in what your copy was made from - Picard's match moved there - its pressing details
+            # not written (its release ID is); the Discogs release MusicBrainz links fills only what
+            # is true of the album
+            mo = verdict.get('mb_original') or {}
+            if mo.get('id') and mo['id'] != getattr(album, 'id', '') and settings['move_to_discid_release'] \
+                    and _move_to_release(album, mo['id'], state.get('loc'), op,
+                                         why=f'pressing unproven: the album\'s original release in what your '
+                                             f'copy was made from is MusicBrainz release {mo["id"]}'):
+                return
+            if state['early']:
+                _withdraw_applied(album, metadata, op, state['early'])
+                state['early'] = None
+            _apply_mb_pool(mo.get('pool') or ())
+        if first == 'mb' or _mb_not_yours():
             state['mb_foreign'] = True
             _drop_mb_pressing(album, metadata, op, set(), state['kind'])
         pick = album_pick(verdict)
@@ -1330,6 +1382,14 @@ def process_album(api, album, metadata, release) -> None:
             plugin_log.decision(op, 'no Discogs release of the album fits your files: no Discogs data')
             return
         rid = pick['cand'].get('id')
+        base = verdict.get('album_base')
+        # (pressings your copy proves equally: one of them stays, what they share is yours)
+        if base and str(base) != str(rid) and str(rid) not in (verdict.get('shared_ids') or ()):
+            # (the album's original release in what your copy was made from, not the edition
+            # that scored best: its tags, and every tag but its pressing's)
+            plugin_log.decision(op, f'the album\'s original release in what your copy was made from: '
+                                    f'Discogs {base} (not {rid})')
+            rid = base
         state['wide'] = True
         state['unproven'] = True
         state['pool'] = verdict.get('album_releases') or []
@@ -1388,6 +1448,7 @@ def process_album(api, album, metadata, release) -> None:
             if scanned:
                 plugin_log.event(op, f'your scans and documents: {scanned}')
             state['ev'] = ev
+            state['loc'] = loc
             plugin_log.event(op, f'your copy ("{loc["album_folder"]}"): ' + '; '.join(evidence_summary(ev)))
             dverdict = discid_verdict(ev, mb_discids)
             if dverdict == 'agrees':

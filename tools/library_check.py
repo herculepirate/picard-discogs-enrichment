@@ -188,6 +188,12 @@ def main(argv=None) -> int:
                 kinds[k] += 1
         line = f'{loc["artist_folder"]} / {loc["album_folder"]}'
         status = ''
+        try:
+            ck = dk.copy_kind([str(p) for p in sorted(Path(loc['album_dir']).rglob('*'))
+                               if p.suffix.lower() in ('.flac', '.wav', '.m4a', '.mp3', '.wv', '.ape', '.dsf',
+                                                       '.aiff')], loc['album_dir'])
+        except Exception:
+            ck = ('', '')
         if http and (has or not args.only_evidence):
             matched = {}
             if args.mbid:
@@ -202,7 +208,7 @@ def main(argv=None) -> int:
                                                         rel.get('label-info') or () if li.get('catalog-number')),
                               'releasecountry': rel.get('country') or ''})
             r = dd.decide(album, http, dm, ocr_text=merged.get('text') or '', scan_probe=merged.get('probe'),
-                          likely=True, **matched)
+                          likely=True, kind=ck, **matched)
             if args.deep and ocr and r['status'] in ('review', 'nomatch') and not r.get('ruled_out') \
                     and scans and scans.get('ok') and scans.get('images'):
                 deep = ocr.read(loc['album_dir'], have_barcode=bool(album.get('barcodes')), deep=True)
@@ -212,7 +218,7 @@ def main(argv=None) -> int:
                     again = de.read_copy(loc)
                     merged2 = do.merge_scans(again, loc['album_dir'], deep)
                     r = dd.decide(again, http, dm, ocr_text=merged2.get('text') or '',
-                                  scan_probe=merged2.get('probe'), likely=True, **matched)
+                                  scan_probe=merged2.get('probe'), likely=True, kind=ck, **matched)
             if r['status'] == 'move' and r.get('move_to'):
                 # as Picard: your files go to that MusicBrainz release, which is looked up afresh -
                 # your disc ID on it, the Discogs releases it links to
@@ -225,7 +231,7 @@ def main(argv=None) -> int:
                 again = de.read_copy(loc)
                 m2 = do.merge_scans(again, loc['album_dir'], scans)
                 r = dd.decide(again, http, dm, ocr_text=m2.get('text') or '', scan_probe=m2.get('probe'),
-                              likely=True, mb_release_id=mbid, mb_discids=on, linked=linked)
+                              likely=True, kind=ck, mb_release_id=mbid, mb_discids=on, linked=linked)
             status = r['status']
             counts[status] += 1
             c = (r.get('best') or {}).get('cand') or {}
@@ -242,10 +248,11 @@ def main(argv=None) -> int:
                 sid = r.get('shared_ids') or ()
                 print(f'          album-wide from: {(ap_ or {}).get("cand", {}).get("id", "NONE - no Discogs data")}'
                       + (f'; shared pressing tags {shared}' if shared and str(ap_["cand"].get("id")) in sid else ''))
-                rels = dd.album_releases(r, http, dm) if ap_ else []
+                rels = dd.album_releases(r, http, dm, ck[0]) if ap_ else []
                 if len(rels) > 1:
                     one, pooled = rels[0], dm.pool_album_wide(rels, r.get('album_master'))
                     gained = sorted(k for k in pooled if pooled[k] != one.get(k))
+                    print(f'          tagged from the original: {r.get("album_base")}')
                     print(f'          pooled from {len(rels)} releases of the album; more than the one: '
                           f'{", ".join(gained) or "nothing"}')
         else:

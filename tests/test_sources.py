@@ -125,8 +125,9 @@ class AlbumWide(unittest.TestCase):
                   'discogs_identifier_matrix_runout': ['602475465928-A RE2'],
                   'discogs_community_have': '78', 'discogs_uri': 'https://www.discogs.com/release/1'}
         self.assertEqual(sorted(dm.album_wide_only(fields)),
-                         ['discogs_company_copyright', 'discogs_company_phonographic_copyright',
-                          'discogs_company_recorded_at', 'discogs_credit_artwork'])
+                         ['discogs_company_copyright', 'discogs_company_mastered_at',
+                          'discogs_company_phonographic_copyright', 'discogs_company_recorded_at',
+                          'discogs_credit_artwork', 'discogs_credit_lacquer_cut_by'])
 
     def test_pooled_from_every_release_of_the_album(self):
         # The Head And The Heart - Aperture: the picked Canadian LP lists one genre, no style,
@@ -170,6 +171,155 @@ class AlbumWide(unittest.TestCase):
         got = dd.album_releases({'scored': scored}, Http(), dm)
         self.assertEqual([sorted(f) for f in got], [['discogs_master_id', 'genre'], ['discogs_master_id', 'discogs_style']])
 
+
+
+class OriginalRelease(unittest.TestCase):
+    """An unproven album is tagged from the album's original release in what your copy was made
+    from (a vinyl rip: the original record pressing), every tag but that pressing's."""
+
+    def _http(self, versions, releases):
+        class Http:
+            def __init__(self):
+                self.releases = {str(r['id']): r for r in releases}
+
+            def get_json(self, url, host):
+                return {'versions': versions}
+        return Http()
+
+    @staticmethod
+    def _rel(i, released, n=3):
+        return {'id': i, 'master_id': 9, 'released': released,
+                'tracklist': [{'type_': 'track', 'title': str(t)} for t in range(n)]}
+
+    def test_a_vinyl_rip_the_first_record_pressing(self):
+        versions = [{'id': 5, 'major_formats': ['Vinyl'], 'released': '1980'},
+                    {'id': 2, 'major_formats': ['CD'], 'released': '1977'},
+                    {'id': 3, 'major_formats': ['Vinyl'], 'released': '1977'},
+                    {'id': 4, 'major_formats': ['Vinyl'], 'released': '1977'}]
+        http = self._http(versions, [self._rel(5, '1980-01-01'), self._rel(2, '1977-01-01'),
+                                     self._rel(3, '1977-06-00'), self._rel(4, '1977-02-04')])
+        got = dd.original_release({'copy_titles': ['a', 'b', 'c']}, http, {'id': 9, 'main_release': 2}, 'vinyl')
+        self.assertEqual(got['id'], 4)                  # (the earliest record; the CD is not one)
+
+    def test_an_undated_release_is_no_original(self):
+        # PFM - Photos Of Ghosts: an undated reissue (Discogs' year 0) is not the 1973 LP
+        versions = [{'id': 2200099, 'major_formats': ['Vinyl'], 'released': '0'},
+                    {'id': 1268068, 'major_formats': ['Vinyl'], 'released': '1973'}]
+        undated = dict(self._rel(2200099, None), year=0)
+        http = self._http(versions, [undated, self._rel(1268068, '1973')])
+        got = dd.original_release({'copy_titles': ['a', 'b', 'c']}, http, {'id': 9, 'main_release': 1268068}, 'vinyl')
+        self.assertEqual(got['id'], 1268068)
+
+    def test_the_main_release_first_in_its_year(self):
+        # Ron Thal - The Adventures of BumbleFoot: the US CD (main, "1995") before a Japanese CD
+        # dated 1995-07-21 - a year alone says nothing of which came first
+        versions = [{'id': 6466535, 'major_formats': ['CD'], 'released': '1995'},
+                    {'id': 13507306, 'major_formats': ['CD'], 'released': '1995'},
+                    {'id': 1, 'major_formats': ['CD'], 'released': '1994'}]
+        http = self._http(versions, [self._rel(6466535, '1995'), self._rel(13507306, '1995-07-21'),
+                                     self._rel(1, '1994-12-01')])
+        got = dd.original_release({'copy_titles': ['a', 'b', 'c']}, http, {'id': 9, 'main_release': 6466535}, 'cd')
+        self.assertEqual(got['id'], 1)                  # (an earlier year still first)
+        http.releases.pop('1')
+        got = dd.original_release({'copy_titles': ['a', 'b', 'c']}, http, {'id': 9, 'main_release': 6466535}, 'cd')
+        self.assertEqual(got['id'], 6466535)
+
+    def test_the_original_whose_tracks_are_your_files(self):
+        versions = [{'id': 3, 'major_formats': ['Vinyl'], 'released': '1977'},
+                    {'id': 4, 'major_formats': ['Vinyl'], 'released': '1978'}]
+        http = self._http(versions, [self._rel(3, '1977', n=8), self._rel(4, '1978')])
+        got = dd.original_release({'copy_titles': ['a', 'b', 'c']}, http, {'id': 9}, 'vinyl')
+        self.assertEqual(got['id'], 4)
+
+    def test_a_download_none_listed_the_original_cd(self):
+        # Lord Huron - The Cosmic Selector Vol. 1: no file release; the CDs, not the main LP
+        versions = [{'id': 34573393, 'major_formats': ['Vinyl'], 'released': '2025'},
+                    {'id': 34581832, 'major_formats': ['CD'], 'released': '2025'}]
+        http = self._http(versions, [self._rel(34573393, '2025-07-18'), self._rel(34581832, '2025-07-18')])
+        got = dd.original_release({'copy_titles': ['a', 'b', 'c']}, http,
+                                  {'id': 9, 'main_release': 34573393}, 'digital')
+        self.assertEqual(got['id'], 34581832)
+
+    def test_no_release_in_your_format_the_albums_original(self):
+        # (what your copy was made from unknown, or a cassette rip of an album on record and CD only)
+        versions = [{'id': 33924789, 'major_formats': ['Vinyl'], 'released': '2025'},
+                    {'id': 33848571, 'major_formats': ['CD'], 'released': '2025'}]
+        http = self._http(versions, [self._rel(33924789, '2025-05-02'), self._rel(33848571, '2025-05-02')])
+        for kind in ('', 'cassette'):
+            got = dd.original_release({'copy_titles': ['a', 'b', 'c']}, http,
+                                      {'id': 9, 'main_release': 33848571}, kind)
+            self.assertEqual(got['id'], 33848571)
+
+
+class EditionCredits(unittest.TestCase):
+    def test_remastering_from_the_base_only(self):
+        # (user, 2026-12-02): a reissue's remastering engineer is not the album's
+        base = {'id': 1, 'master_id': 9, 'extraartists': [{'name': 'Bob Ludwig', 'role': 'Mastered By'},
+                                                         {'name': 'Al Producer', 'role': 'Producer'}]}
+        reissue = {'id': 2, 'master_id': 9,
+                   'extraartists': [{'name': 'Remaster Guy', 'role': 'Remastered By [2015]'},
+                                    {'name': 'Liner Writer', 'role': 'Liner Notes'},
+                                    {'name': 'Cutter', 'role': 'Lacquer Cut By'}],
+                   'companies': [{'name': 'Abbey Road', 'entity_type_name': 'Remastered At'},
+                                 {'name': 'EMI', 'entity_type_name': 'Phonographic Copyright (p)'}]}
+
+        class Http:
+            releases = {'1': base, '2': reissue}
+
+            def get_json(self, url, host):
+                return {'id': 9, 'main_release': 1, 'versions': [{'id': 1, 'major_formats': ['CD'], 'released': '1977'}]}
+        scored = [{'cand': {'id': i}, 'tracks_ok': True, 'confidence': 90, 'artist_sim': 1.0, 'title_sim': 1.0}
+                  for i in (1, 2)]
+        out = dm.pool_album_wide(dd.album_releases({'scored': scored}, Http(), dm, 'cd'))
+        self.assertEqual(sorted(out['engineer']), ['Bob Ludwig'])
+        self.assertEqual(out['producer'], ['Al Producer'])
+        self.assertEqual(out['discogs_credit_liner_notes'], ['Liner Writer'])
+        self.assertEqual(out['discogs_company_phonographic_copyright'], ['EMI'])
+        self.assertNotIn('discogs_credit_lacquer_cut_by', out)
+        self.assertNotIn('discogs_company_remastered_at', out)
+
+
+class MusicBrainzOriginal(unittest.TestCase):
+    """MusicBrainz preferred, pressing unproven: the release group's original in what your copy
+    was made from, the Discogs release it links, the other releases' credits pooled."""
+
+    @staticmethod
+    def _http(releases, links=None, rels=None):
+        class Http:
+            def get_json(self, url, host):
+                if 'inc=release-groups' in url:
+                    return {'release-group': {'id': 'rg'}}
+                if 'release-group=rg' in url:
+                    return {'releases': releases}
+                rid = url.split('/release/')[1].split('?')[0]
+                if 'url-rels' in url:
+                    return {'relations': [{'url': {'resource': f'https://www.discogs.com/release/{d}'}}
+                                          for d in (links or {}).get(rid, ())]}
+                return {'relations': (rels or {}).get(rid, [])}
+        return Http()
+
+    @staticmethod
+    def _r(i, date, fmt, n=3, status='Official'):
+        return {'id': i, 'date': date, 'status': status, 'media': [{'format': fmt, 'track-count': n}]}
+
+    def test_a_vinyl_rip_the_first_record(self):
+        rels = [self._r('cd77', '1977-01-01', 'CD'), self._r('lp80', '1980', '12" Vinyl'),
+                self._r('lp77', '1977-02-04', '12" Vinyl'), self._r('lp77b', '1977-03', '12" Vinyl', n=5)]
+        artist = [{'target-type': 'artist', 'type': 'producer', 'artist': {'name': 'P'}}]
+        got = dd.musicbrainz_original(self._http(rels, {'lp77': ['123']}, {'cd77': artist}), 'cd77', 'vinyl', 3)
+        self.assertEqual((got['id'], got['discogs']), ('lp77', '123'))
+        self.assertEqual(got['pool'], [artist])         # (the other releases your files fit)
+
+    def test_a_download_digital_media_else_the_cd(self):
+        rels = [self._r('lp', '2025-05-02', '12" Vinyl'), self._r('cd', '2025-05-02', 'CD'),
+                self._r('dl', '2025-05-09', 'Digital Media')]
+        self.assertEqual(dd.musicbrainz_original(self._http(rels), 'lp', 'digital', 3)['id'], 'dl')
+        self.assertEqual(dd.musicbrainz_original(self._http(rels[:2]), 'lp', 'digital', 3)['id'], 'cd')
+
+    def test_unknown_format_the_groups_earliest_official(self):
+        rels = [self._r('boot', '1975', 'CD', status='Bootleg'), self._r('cd', '1978', 'CD'),
+                self._r('lp', '1977', '12" Vinyl')]
+        self.assertEqual(dd.musicbrainz_original(self._http(rels), 'cd', '', 3)['id'], 'lp')
 
 
 class CreditRoles(unittest.TestCase):

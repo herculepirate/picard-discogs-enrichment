@@ -678,10 +678,130 @@ def shared_pressing_keys(verdict: dict | None, http, dm) -> list:
     return keys
 
 
-def album_releases(verdict: dict | None, http, dm) -> list:
-    """The album-wide fields of every Discogs release of the album an unproven album is filled
-    from (album_pick's release first, then the other releases of its master your files fit, by
-    TagMender's confidence), for pool_album_wide; the master itself in verdict["album_master"].
+# what your copy was made from (copy_kind) as Discogs' major format of a master's versions
+# (a download with none listed: the CD, the nearest to it)
+_KIND_FORMAT = {'vinyl': ('Vinyl',), 'cd': ('CD',), 'cassette': ('Cassette',), 'digital': ('File', 'CD')}
+ORIGINAL_LOOKUPS = 4            # releases of the album read to find its original (earliest first)
+
+
+def _audio_tracks(release: dict) -> int:
+    return sum(1 for t in (release or {}).get('tracklist') or () if str(t.get('type_') or 'track') == 'track')
+
+
+def _date_key(release: dict) -> str:
+    """A release's date to order by: "1977-02-04"; a year alone after every full date of it; no
+    date (none, or Discogs' year 0) after every dated release - an undated entry is no original
+    (PFM - Photos Of Ghosts: an undated 1990s reissue is not the 1973 Manticore LP)."""
+    d = str((release or {}).get('released') or '').replace('-00', '')
+    if not re.match(r'[1-9]\d{3}', d):
+        y = str((release or {}).get('year') or '')
+        d = y if re.fullmatch(r'[1-9]\d{3}', y) else '9999'
+    return (d + '-99-99')[:10]
+
+
+def _version_year(v: dict) -> str:
+    y = str((v or {}).get('released') or '')[:4]
+    return y if re.fullmatch(r'[1-9]\d{3}', y) else '9999'
+
+
+def original_release(verdict: dict, http, master: dict, kind: str) -> dict | None:
+    """The original release of the album in what your copy was made from: of the master's
+    versions in that format (a vinyl rip: the records; a CD rip: the CDs; a download: the files,
+    none listed: the CDs),
+    the earliest - the master's main release first in the same year - whose tracks are as many as
+    your files. None in that format (a 24/96 download of an album Discogs lists on record and
+    CD only): the album's original release, the master's main release. None fits: None."""
+    try:
+        versions = (http.get_json(f'https://api.discogs.com/masters/{master.get("id")}/versions?per_page=100',
+                                  'discogs') or {}).get('versions') or []
+    except Exception:
+        versions = []
+    main = master.get('main_release')
+    pool = []
+    for fmt in _KIND_FORMAT.get(kind or '', ()):
+        pool = pool or [v for v in versions if fmt in (v.get('major_formats') or ())]
+    if not pool:
+        pool = [v for v in versions if v.get('id') == main] or ([{'id': main, 'released': ''}] if main else [])
+    pool.sort(key=lambda v: (_version_year(v), v.get('id') != main, v.get('id') or 0))
+    n = len((verdict or {}).get('copy_titles') or ())
+    read = [d for d in (_details(http, v.get('id')) for v in pool[:ORIGINAL_LOOKUPS]) if d]
+    fits = [d for d in read if not n or _audio_tracks(d) == n]
+    # (in the same year Discogs' main release first: a year alone says nothing of which came first)
+    fits.sort(key=lambda d: (_date_key(d)[:4], d.get('id') != main, _date_key(d), d.get('id') or 0))
+    return fits[0] if fits else None
+
+
+# what your copy was made from as MusicBrainz media formats (a download with none: the CD)
+_KIND_MB_FORMATS = {'vinyl': (('vinyl',),), 'cd': (('cd',),), 'cassette': (('cassette',),),
+                    'digital': (('digital media',), ('cd',))}
+MB_POOL_LOOKUPS = 6             # other releases of the group whose credits are pooled (1 request/second)
+_MB = 'https://musicbrainz.org/ws/2'
+
+
+def _mb_format_is(release: dict, words) -> bool:
+    fmts = [str(m.get('format') or '').casefold() for m in release.get('media') or ()]
+    return bool(fmts) and all(any(w in f for w in words) for f in fmts)
+
+
+def _mb_tracks(release: dict) -> int:
+    return sum(int(m.get('track-count') or 0) for m in release.get('media') or ())
+
+
+def musicbrainz_original(http, mb_release_id: str, kind: str, n_files: int) -> dict:
+    """MusicBrainz preferred, the pressing unproven (user, 2026-12-02): the album's original
+    release in what your copy was made from - of the release group of the release Picard matched,
+    the earliest release in that format (a vinyl rip: the records; a download: the Digital Media,
+    none: the CDs) whose tracks are as many as your files; none in that format: the group's
+    earliest. Returns {"id": its MBID, "discogs": the Discogs release it links ("" none),
+    "pool": [the artist relationships of up to MB_POOL_LOOKUPS other releases of the group your
+    files fit]} - {} when nothing is found."""
+    if not mb_release_id:
+        return {}
+    rel = http.get_json(f'{_MB}/release/{mb_release_id}?inc=release-groups&fmt=json', 'mb') or {}
+    group = ((rel.get('release-group') or {}).get('id')) or ''
+    if not group:
+        return {}
+    doc = http.get_json(f'{_MB}/release?release-group={group}&inc=media&limit=100&fmt=json', 'mb') or {}
+    fit = [r for r in doc.get('releases') or ()
+           if r.get('id') and (not n_files or _mb_tracks(r) == n_files)
+           and str(r.get('status') or 'Official') in ('Official', '')]
+    if not fit:
+        return {}
+
+    def when(r):
+        d = str(r.get('date') or '')
+        return ((d + '-99-99')[:10] if d else '9999-99-99', r['id'])
+    base = None
+    for words in _KIND_MB_FORMATS.get(kind or '', ()):
+        mine = sorted((r for r in fit if _mb_format_is(r, words)), key=when)
+        if mine:
+            base = mine[0]
+            break
+    base = base or sorted(fit, key=when)[0]
+    full = http.get_json(f'{_MB}/release/{base["id"]}?inc=url-rels&fmt=json', 'mb') or {}
+    discogs = ''
+    for r in full.get('relations') or ():
+        url = str(((r or {}).get('url') or {}).get('resource') or '')
+        m = re.search(r'discogs\.com/release/(\d+)', url)
+        if m:
+            discogs = m.group(1)
+            break
+    pool = []
+    for r in sorted((r for r in fit if r['id'] != base['id']), key=when)[:MB_POOL_LOOKUPS]:
+        d = http.get_json(f'{_MB}/release/{r["id"]}?inc=artist-rels&fmt=json', 'mb') or {}
+        rels = [x for x in d.get('relations') or () if x.get('target-type') == 'artist']
+        if rels:
+            pool.append(rels)
+    return {'id': base['id'], 'discogs': discogs, 'pool': pool}
+
+
+def album_releases(verdict: dict | None, http, dm, kind: str = '', prefer: str = '') -> list:
+    """The album-wide fields of the Discogs releases of the album an unproven album is filled
+    from, for pool_album_wide: its original release in what your copy was made from first
+    (original_release; its id in verdict["album_base"] - the release the album is tagged from),
+    then album_pick's and the other releases of its master your files fit, by TagMender's
+    confidence. The master itself in verdict["album_master"]. PREFER (MusicBrainz preferred: the
+    Discogs release MusicBrainz links to its base) is the base instead, when of the same master.
     [] without a pick."""
     pick = album_pick(verdict)
     if pick is None:
@@ -689,21 +809,28 @@ def album_releases(verdict: dict | None, http, dm) -> list:
     first = _details(http, (pick.get('cand') or {}).get('id'))
     if not first:
         return []
-    out = [dm.album_wide_only(dm.extract_discogs_fields(first))]
     master = first.get('master_id')
     if not master:
-        return out
+        return [dm.album_wide_only(dm.extract_discogs_fields(first))]
     try:
         verdict['album_master'] = http.get_json(f'https://api.discogs.com/masters/{master}', 'discogs') or {}
     except Exception:
         verdict['album_master'] = {}
+    base = _details(http, prefer) if prefer else None
+    if not base or base.get('master_id') != master:
+        base = original_release(verdict, http, verdict['album_master'], kind) if verdict['album_master'] else None
+    base = base if base and base.get('master_id') == master else first
+    verdict['album_base'] = str(base.get('id'))
+    seen, out = set(), []
     others = [x for x in (verdict or {}).get('scored') or () if x is not pick and x.get('tracks_ok')
               and (x.get('artist_sim') is None or x['artist_sim'] >= ALBUM_MIN_ARTIST)]
     others.sort(key=lambda x: -(x.get('confidence') or 0))
-    for x in others:
-        det = _details(http, (x.get('cand') or {}).get('id'))
-        if det and det.get('master_id') == master:
-            out.append(dm.album_wide_only(dm.extract_discogs_fields(det)))
+    for det in [base, first] + [_details(http, (x.get('cand') or {}).get('id')) for x in others]:
+        if det and det.get('master_id') == master and det.get('id') not in seen:
+            seen.add(det.get('id'))
+            # (edition credits - remastering, mastering, lacquer cut - of the base only)
+            out.append(dm.album_wide_only(dm.extract_discogs_fields(
+                det if det is base else dm.without_edition_credits(det))))
     return out
 
 

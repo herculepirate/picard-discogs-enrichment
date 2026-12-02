@@ -2481,7 +2481,9 @@ def holds_more_than_album(release: dict, album_title: str, album_tracks: int) ->
 # must not fill these (the tag sources' "album-wide only")
 PRESSING_ONLY_FIELDS = frozenset({'date', 'releasecountry', 'catalognumber', 'label', 'media', 'barcode',
                                   'asin', 'releasestatus', 'totaldiscs', 'disctotal', 'discsubtitle'})
-ALBUM_WIDE_DISCOGS = frozenset({'discogs_master_id', 'discogs_style', 'discogs_genre'})
+ALBUM_WIDE_DISCOGS = frozenset({'discogs_master_id', 'discogs_style', 'discogs_genre',
+                                'discogs_main_release', 'discogs_main_release_url', 'discogs_versions_url',
+                                'discogs_most_recent_release', 'discogs_most_recent_release_url'})
 # Discogs' companies and credits that are of the album, whichever release lists them: who owns
 # the recording and its songs, where it was recorded and mixed. The others (pressed by, made by,
 # distributed by, licensed to, mastered at - for a record, where its lacquers were cut) are of
@@ -2489,8 +2491,32 @@ ALBUM_WIDE_DISCOGS = frozenset({'discogs_master_id', 'discogs_style', 'discogs_g
 ALBUM_WIDE_COMPANIES = frozenset({
     'copyright', 'phonographic_copyright', 'published_by', 'recorded_at', 'mixed_at',
     'produced_at', 'engineered_at', 'overdubbed_at', 'remixed_at', 'edited_at', 'produced_for',
-    'recorded_by', 'record_company', 'arranged_for', 'written_at'})
-PRESSING_CREDITS = frozenset({'discogs_credit_lacquer_cut_by'})
+    'recorded_by', 'record_company', 'arranged_for', 'written_at', 'designed_at', 'filmed_at',
+    # edition companies: of the release the album is tagged from only (without_edition_credits)
+    'mastered_at', 'remastered_at'})
+PRESSING_CREDITS = frozenset()
+# what one edition of the album was given, not the album (user, 2026-12-02): an unproven album
+# takes them from its base release only - never pooled from the album's other releases (a 2015
+# remaster's mastering engineer is not the 1977 album's)
+EDITION_ROLES = frozenset({'mastered by', 'remastered by', 'lacquer cut by', 'remastered', 'mastering',
+                           'remastering', 'lacquer cut', 'transferred by', 'restoration'})
+EDITION_COMPANIES = frozenset({'mastered at', 'remastered at', 'lacquer cut at', 'cut at'})
+
+
+def without_edition_credits(release: dict) -> dict:
+    """RELEASE (Discogs' JSON) less its edition credits (EDITION_ROLES, EDITION_COMPANIES): what
+    another release of the album adds to the pool of an unproven album."""
+    def edition(role):
+        parts = [re.sub(r'\s*\([^)]*\)', '', p).strip().replace('-', ' ')
+                 for p in re.sub(r'\[[^\]]*\]', '', str(role or '')).lower().split(',')]
+        return any(p in EDITION_ROLES for p in parts if p)
+    out = dict(release or {})
+    out['extraartists'] = [c for c in out.get('extraartists') or () if not edition(c.get('role'))]
+    out['companies'] = [c for c in out.get('companies') or ()
+                        if str(c.get('entity_type_name') or '').strip().lower() not in EDITION_COMPANIES]
+    out['tracklist'] = [dict(t, extraartists=[c for c in t.get('extraartists') or () if not edition(c.get('role'))])
+                        for t in out.get('tracklist') or ()]
+    return out
 # MusicBrainz's tags of a pressing that is not yours, dropped when Discogs (first) wrote none
 MB_PRESSING_TAGS = ('media', 'catalognumber', 'label', 'barcode', 'releasecountry', 'date', 'asin')
 # what your copy was made from (discogs_kind) as MusicBrainz's media name
