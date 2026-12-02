@@ -126,6 +126,10 @@ def albums(root: Path):
         if not paths:
             continue
         loc = de.album_location(paths)
+        if loc and loc.get('exclude') and tr.is_disc_dir(Path(folder)):
+            # (a disc folder of a set: Picard loads the set's discs as one album - Tool - Lateralus
+            # [... 614223116013], "Disc 01" and "Disc 02" - so every disc's files are read together)
+            loc = de.album_location(paths + sorted(str(p) for p in loc['exclude'])) or loc
         if loc is None or loc['album_dir'] in seen:
             continue
         seen.add(loc['album_dir'])
