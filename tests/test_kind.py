@@ -64,9 +64,11 @@ class ShopDownload(unittest.TestCase):
         # a barcode and ISRCs alone are what Picard writes from MusicBrainz: not a shop's
         with tempfile.TemporaryDirectory() as d:
             folder, paths = self._folder(d, flag=False)
-            self.assertEqual(k.copy_kind(paths, str(folder)), ('', ''))
+            # (no shop's flag: the shop does not say it; TagMender's copy_source still reads CD-quality
+            # files that are not whole CD sectors as a download - never ripped from a CD)
+            self.assertEqual(k.copy_kind(paths, str(folder))[0], 'digital')
             facts = dc.copy_facts(paths, str(folder), ['Cassette'], prefs(), {})
-            self.assertEqual(facts['mark'], 'Tape Rip')
+            self.assertEqual(facts['mark'], '')            # (a download: no tape rip, as TagMender)
 
 
 class VinylRipMatchedToTheCd(unittest.TestCase):

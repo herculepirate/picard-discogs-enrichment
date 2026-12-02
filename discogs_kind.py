@@ -108,10 +108,27 @@ def copy_kind(paths, folder) -> tuple[str, str]:
     # Samurai Samba: no rip log kept, Picard matched the LP) - unless your copy says vinyl
     # (the folder, the one it is in, a vinyl ripper: PBTHAL cuts his LP rips to sectors)
     parent = os.path.basename(os.path.dirname(folder.rstrip('/')))
-    if hint != 'vinyl' and not mc.folder_says_vinyl(parent) and mc.media_hint(parent) != 'vinyl' \
-            and whole_cd_sectors(paths):
+    vinyl_said = hint == 'vinyl' or mc.folder_says_vinyl(parent) or mc.media_hint(parent) == 'vinyl'
+    audio = _audio(paths) if not vinyl_said else {}
+    if audio.get('cd_frames'):
         return 'cd', 'your files are whole CD sectors'
+    if audio.get('not_cd'):
+        # (TagMender's copy_source: CD-quality lossless tracks that are not CD sectors were never
+        # ripped from a CD - a download; Lord Huron - Long Lost, Nick Mulvey - New Mythology)
+        return 'digital', 'CD-quality files that are not whole CD sectors (not ripped from a CD)'
     return '', ''
+
+
+def _audio(paths) -> dict:
+    """TagMender's audio_evidence of PATHS (cd_frames, not_cd, hires ...), {} when unreadable."""
+    lossless = [p for p in paths if os.path.splitext(p)[1].lower() in ('.flac', '.wav', '.wv', '.ape', '.aiff', '.aif', '.m4a')]
+    if len(lossless) < 2 or len(lossless) != len(paths):
+        return {}
+    try:
+        from pathlib import Path
+        return tr.audio_evidence([tr.read_file(Path(p)) for p in lossless]) or {}
+    except Exception:
+        return {}
 
 
 def whole_cd_sectors(paths) -> bool:
@@ -120,12 +137,7 @@ def whole_cd_sectors(paths) -> bool:
     lossless = [p for p in paths if os.path.splitext(p)[1].lower() in ('.flac', '.wav', '.wv', '.ape', '.aiff', '.aif', '.m4a')]
     if len(lossless) < 2 or len(lossless) != len(paths):
         return False
-    try:
-        from pathlib import Path
-        infos = [tr.read_file(Path(p)) for p in lossless]
-    except Exception:
-        return False
-    return bool(tr.audio_evidence(infos).get('cd_frames'))
+    return bool(_audio(lossless).get('cd_frames'))
 
 
 def release_kinds(release_data) -> set:

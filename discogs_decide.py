@@ -124,6 +124,27 @@ def proven_by_copy(s: dict) -> bool:
     return bool(mc.copy_proves(s))
 
 
+def musicbrainz_by_barcode(http, album: dict | None, mb_facts: dict | None, mb_release_id: str = '') -> str:
+    """PRF-1 (P4): the one MusicBrainz release carrying your copy's own barcode (scans, folder name,
+    tags you ripped, a download's shop UPC), when Picard matched another - your copy is that release,
+    as a disc ID names its release (Lord Huron - The Cosmic Selector Vol. 1: the shop's UPC
+    602478070747 on MusicBrainz's digital release). "" when none, several, or the match carries it."""
+    if not album:
+        return ''
+    try:
+        from .discogs_evidence import copy_evidence
+    except ImportError:  # (tests)
+        from discogs_evidence import copy_evidence
+    mine = (copy_evidence(album).get('barcodes') or [])[:1]
+    if not mine or _same_code(mine[0], str((mb_facts or {}).get('barcode') or '')):
+        return ''
+    doc = http.get_json(f'https://musicbrainz.org/ws/2/release/?query=barcode:{mc.barcode_key(mine[0]) or mine[0]}'
+                        f'&fmt=json', 'mb') or {}
+    found = [r['id'] for r in doc.get('releases') or ()
+             if r.get('id') and _same_code(r.get('barcode') or '', mine[0])]
+    return found[0] if len(found) == 1 and found[0] != mb_release_id else ''
+
+
 def proof_rank(s: dict | None) -> int:
     """How strongly your copy proves this candidate (TagMender's copy_proves): 3 your disc ID,
     2 your barcode (or a download's shop link, a matrix read off your disc), 1 your catalogue
@@ -498,25 +519,14 @@ def official_over_bootlegs(tied: list) -> list:
 
 
 # a country your copy names, against a pressing: its folder name or its scans
-_COUNTRY_AGAINST = ('folder name says', 'scans say made in')
+_COUNTRY_AGAINST = mc.COUNTRY_AGAINST
 
 
 def only_unopposed(tied: list) -> dict | None:
     """Of pressings your copy proves equally, the only one nothing of your copy is against, when
-    the country your copy names is what tells them apart: printed on your scans for it (Joy
-    Division - Total: one barcode on six CDs; "Made in the EU" on the scans; only "UK & Europe"
-    is left), or against every other (Steve Howe - The Steve Howe Album: 7567-81559-2 on a
-    "Europe" and a "Russia" CD; the folder name says Germany). None otherwise."""
-    free = [x for x in tied if not x.get('clues_against') and not x.get('conflict') and x.get('tracks_ok')]
-    if len(tied) < 2 or len(free) != 1:
-        return None
-    lone = free[0]
-    if 'country' in (lone.get('clues') or {}):
-        return lone
-    if all(any(str(a).startswith(_COUNTRY_AGAINST) for a in x.get('clues_against') or ())
-           for x in tied if x is not lone):
-        return lone
-    return None
+    the country your copy names tells them apart - elimination by your copy's own evidence is proof
+    (PRF-3). TagMender's own rule (tm_match_core.only_unopposed), shared."""
+    return mc.only_unopposed(tied)
 
 
 _BACK_SCAN = re.compile(r'back|rear|tray|inlay|traseira|r\u00fcckseite|arri\u00e8re', re.I)

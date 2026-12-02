@@ -40,6 +40,17 @@ class UpToDate(unittest.TestCase):
         self.assertEqual(run.returncode, 0, run.stderr)
 
 
+class SameMapping(unittest.TestCase):
+    """discogs_mapping.py is one file with TagMender's: both tag a release the same."""
+    TM_MAPPING = ROOT.parent / "tagmender" / "plugins_builtin" / "discogs" / "discogs_mapping.py"
+
+    @unittest.skipUnless(TM_MAPPING.exists(), "TagMender checkout not found at ../tagmender")
+    def test_discogs_mapping_is_tagmenders(self):
+        self.assertEqual((ROOT / "discogs_mapping.py").read_bytes(), self.TM_MAPPING.read_bytes(),
+                         "discogs_mapping.py differs from ../tagmender/plugins_builtin/discogs/"
+                         "discogs_mapping.py: change both together")
+
+
 def _undefined_names(path: Path) -> list:
     """Names a module loads that nothing defines (a closure the vendoring tool cut short)."""
     import ast

@@ -19,6 +19,11 @@ Discogs' `/releases/{id}` response shape (relevant fields only):
 We deliberately keep this mapping shallow — enough to fill common gaps
 (genre/style, catalog number, label, pressing/format notes) without trying
 to reproduce Discogs' full data model.
+
+ONE FILE, TWO HOMES: this module is byte-identical in the Discogs Enrichment
+plugin (discogs_mapping.py) and in TagMender (plugins_builtin/discogs/
+discogs_mapping.py), so both tag a release the same. Change both together;
+each repository's tests compare the two when both checkouts sit side by side.
 """
 
 from __future__ import annotations
@@ -152,8 +157,8 @@ NON_PERFORMANCE_ROLES = {
     'liner notes', 'package', 'coordinator', 'layout', 'illustration',
     'illustrations', 'sleeve notes', 'art direction', 'graphic design',
     'lacquer cut by',
-    # jobs, not performances (Discogs credits them beside the players: 564 releases of the
-    # library check's "performer:management", 172 "performer:cover")
+    # ORG-1 (2026-12-02): jobs, not performances (Discogs credits them beside the players: 564
+    # releases of a library check's "performer:management", 172 "performer:cover")
     'management', 'a&r', 'cover', 'technician', 'booking', 'other', 'painting', 'legal',
     'sleeve', 'graphics', 'public relations', 'design concept', 'crew', 'research',
     'typography', 'lighting', 'contractor', 'promotion', 'concept', 'liner notes by',
@@ -172,9 +177,10 @@ _PERFORMED = {'performed by', 'programmed by', 'played by', 'sung by', 'vocals b
 
 
 def _role_tag(role: str) -> str:
-    """The tag a Discogs credit role goes to: a Picard tag (producer, engineer, writer...),
+    """ORG-1: the tag a Discogs credit role goes to: a Picard tag (producer, engineer, writer...),
     discogs_credit_<role> for a job, else performer:<role>. Discogs hyphenates some roles
-    ("Written-By", "Executive-Producer"): read as spaces."""
+    ("Written-By", "Executive-Producer"): read as spaces; a "(...)" qualifier is not part of
+    the role's ending ("Adapted By (Text)")."""
     low = role.lower()
     spaced = re.sub(r'\s*\([^)]*\)', '', low.replace('-', ' ')).strip()
     for k in (low, spaced):
@@ -206,10 +212,14 @@ COMPANY_ROLE_TO_SLUG = {
 def extract_credits(extraartists: list[dict]) -> dict[str, list[str]]:
     """Map Discogs extraartists credits onto Picard tags.
 
-    Per explicit instruction, track-scoped credits are imported the same
-    as release-wide ones (i.e. the `tracks` field on each credit is
-    ignored) — a credit that only applied to a few tracks may end up
-    attributed to the whole album. A Discogs role string can itself list
+    CRD-1: a credit that names the tracks it applies to (its `tracks`
+    field: "CD1-5, CD2-5", "A1 to A3") is written only on those tracks;
+    one without `tracks` is album-wide; one whose track list cannot be
+    matched to the release's tracks is left off, never spread to every
+    track. This function maps whatever credits it is given:
+    extract_discogs_fields() passes the album-wide ones only
+    (split_scoped_credits), and the scoped ones are mapped per track by
+    the caller (credit_track_positions). A Discogs role string can itself list
     several roles ("Producer, Written-By") and is split on commas — but
     only OUTSIDE any "[...]" qualifier, since those can contain their own
     commas (e.g. "Engineer [Brooklyn, NY]", "Guitar [Rhythm, Lead]").
@@ -238,7 +248,7 @@ def extract_credits(extraartists: list[dict]) -> dict[str, list[str]]:
             role = role.strip()
             if not role:
                 continue
-            tag = _role_tag(role)
+            tag = _role_tag(role)                      # (ORG-1: jobs are no performers)
             out.setdefault(tag, [])
             for index, existing in enumerate(out[tag]):
                 if fold_for_compare(existing) == fold_for_compare(name):
@@ -247,6 +257,356 @@ def extract_credits(extraartists: list[dict]) -> dict[str, list[str]]:
             else:
                 out[tag].append(name)
     return out
+
+
+# ---------------------------------------------------------------------------
+# CRD-1: credits scoped to tracks
+# ---------------------------------------------------------------------------
+
+def split_scoped_credits(extraartists: list[dict]) -> tuple[list[dict], list[dict]]:
+    """(album-wide credits, credits naming their tracks) of a release's
+    extraartists. A credit is scoped when its `tracks` field is not blank, or
+    when it lists no tracks and its role names a video disc (CRD-1b:
+    "Authoring [Blu Ray Authoring]", "Film Director"): the caller writes that
+    one on the tracks of such a disc only (video_disc_of_role). A credit
+    listing several roles is split so only its video roles are scoped."""
+    wide, scoped = [], []
+    for credit in extraartists or []:
+        if not isinstance(credit, dict):
+            continue
+        if str(credit.get('tracks') or '').strip():
+            scoped.append(credit)
+            continue
+        roles = split_roles(credit.get('role'))
+        video = [r for r in roles if video_disc_of_role(r)]
+        if not video:
+            wide.append(credit)
+            continue
+        rest = [r for r in roles if r not in video]
+        if rest:
+            wide.append(dict(credit, role=', '.join(rest)))
+        scoped.extend(dict(credit, role=r) for r in video)
+    return wide, scoped
+
+
+def split_roles(role_text) -> list[str]:
+    """A Discogs role text's roles, each with its own "[...]" qualifier:
+    "Producer, Directed By [Video]" -> ["Producer", "Directed By [Video]"]
+    (a comma inside a qualifier separates nothing)."""
+    out, depth, cur = [], 0, ''
+    for ch in str(role_text or ''):
+        depth += (ch == '[') - (ch == ']')
+        if ch == ',' and depth <= 0:
+            out.append(cur.strip())
+            cur = ''
+            continue
+        cur += ch
+    out.append(cur.strip())
+    return [r for r in out if r]
+
+
+# CRD-1b: roles that only a video disc has (the role itself, a carrier word before it taken off)
+VIDEO_ROLES = frozenset({
+    'film director', 'film editor', 'film producer', 'film technician', 'film crew',
+    'video director', 'video editor', 'video producer', 'video technician', 'video',
+    'authoring', 'authored by', 'menu design', 'menus', 'menu', 'subtitles', 'subtitled by',
+    'camera', 'camera operator', 'cameraman', 'cinematographer', 'cinematography',
+    'director of photography', 'video by', 'filmed by', 'videography by', 'videography',
+})
+# CRD-1b: roles a whole "[Video]" or "[Film]" qualifier makes a video disc's ("Directed By
+# [Video]"); after a musical role it stays album-wide ("Music By [Film]")
+_VIDEO_QUALIFIED_ROLES = frozenset({
+    'director', 'directed by', 'editor', 'edited by', 'producer', 'produced by',
+    'camera', 'photography direction', 'direction',
+})
+# a carrier named by a whole "[...]" qualifier ("[Blu-ray]", "[DVD-Video]", "[Blu Ray Authoring]")
+# or at the start of a role ("DVD Authoring"); "BD" alone only beside a video role
+_VIDEO_CARRIER = re.compile(
+    r'^\s*(?:(?P<bd>blu[\s\-]?ray|bd)|(?P<dvd>(?:hd[\s\-]?)?dvd(?:[\s\-]?video)?))'
+    r'(?:\s+(?:authoring|version|edition|discs?|only|menus?))?\s*$', re.I)
+_CARRIER_PREFIX = re.compile(r'^\s*(?:(?P<bd>blu[\s\-]?ray|bd)|(?P<dvd>(?:hd[\s\-]?)?dvd))\s+(?P<rest>\S.*)$', re.I)
+# an audio carrier or mix named anywhere in the role: then it is no video disc's only
+_AUDIO_WORD = re.compile(r'\b(?:cds?|vinyl|lps?|sacd|cassettes?|stereo|audio|5\.1|surround|mono)\b', re.I)
+
+
+def video_disc_of_role(role) -> str:
+    """CRD-1b: the kind of video disc ONE role is only for - "blu-ray"
+    ("Authoring [Blu Ray Authoring]", "Blu-ray Authoring", "Mastered By
+    [Blu-ray]"), "dvd" ("DVD Authoring", "[DVD-Video]"), "video" for a video
+    role naming no disc ("Film Director", "Video Editor", "Authoring",
+    "Cinematographer") - or "" for any other role. When in doubt the credit
+    stays album-wide: a role or qualifier that also names an audio carrier or
+    mix ("Mastered By [CD & DVD]", "Mixed By [Stereo & 5.1 DVD]", "[Vinyl &
+    DVD]") is none, nor is a bare "Film" or "Video" in a qualifier ("Music By
+    [Film]", "Mixed By [Video Mix]") - except after a direction, editing,
+    production or camera role ("Directed By [Video]", "Producer [Film]") -
+    nor "[BD]" beside a role that is not a
+    video role ("Vocals [BD]")."""
+    text = str(role or '')
+    if not text.strip() or _AUDIO_WORD.search(text):
+        return ''
+    base = re.sub(r'\[[^\]]*\]', '', text).strip().casefold()
+    base = re.sub(r'\s+', ' ', base)
+    quals = re.findall(r'\[([^\]]*)\]', text)
+    kinds = set()
+    m = _CARRIER_PREFIX.match(base)
+    if m:
+        kinds.add('bd' if m.group('bd') else 'dvd')
+        base = m.group('rest').strip()
+    video_role = base in VIDEO_ROLES or (
+        base in _VIDEO_QUALIFIED_ROLES and any(q.strip().casefold() in ('video', 'film') for q in quals))
+    for q in quals:
+        c = _VIDEO_CARRIER.match(q)
+        if not c:
+            continue
+        if c.group('bd') and c.group('bd').strip().casefold() == 'bd' and not video_role:
+            continue                       # ("Vocals [BD]": no sure carrier)
+        kinds.add('bd' if c.group('bd') else 'dvd')
+    if kinds == {'bd'}:
+        return 'blu-ray'
+    if kinds == {'dvd'}:
+        return 'dvd'
+    if kinds or video_role:
+        return 'video'
+    return ''
+
+
+def normalize_position(position) -> str:
+    """A Discogs track position compared without case, spaces or leading
+    zeros ("CD1-05" and "cd1-5" are one position)."""
+    text = re.sub(r'\s+', '', str(position or '')).casefold()
+    return re.sub(r'(?<!\d)0+(?=\d)', '', text)
+
+
+def release_positions(tracklist) -> list[str]:
+    """Every position of a Discogs tracklist in release order, normalized:
+    tracks, index entries and their sub-tracks (a credit can name a
+    movement: "CD6-3a to CD6-3g"). Headings and blank positions are left out."""
+    out: list[str] = []
+    for entry in tracklist or []:
+        if not isinstance(entry, dict):
+            continue
+        kind = str(entry.get('type_') or entry.get('type') or 'track').strip().casefold()
+        if kind != 'heading':
+            pos = normalize_position(entry.get('position'))
+            if pos:
+                out.append(pos)
+        out.extend(release_positions(entry.get('sub_tracks')))
+    return out
+
+
+_RANGE_WORD = re.compile(r'\s+to\s+|\s*[\u2013\u2014]\s*', re.I)
+_POSITION_TAIL = re.compile(r'\d+[a-z]?$')
+_MOVEMENT_TAIL = re.compile(r'^(?:[.\-][ivxlc]+|\.?[a-z])$')
+# a movement's position: its work's position, then a letter or roman number ("cd6-3a", "a1.ii")
+_MOVEMENT_START = re.compile(r'^(.*\d)(?:[.\-][ivxlc]+|\.?[a-z])$')
+
+
+def _span(pos: str, index: dict, positions: list[str]) -> tuple[int, int] | None:
+    """Where POS lies in the release, as (first, last) index: the position
+    itself, or the movements listed under it when the release lists the work
+    by its movements only ("BD2-19" over "BD2-19a", "BD2-19b")."""
+    if pos in index:
+        return index[pos], index[pos]
+    if not pos or not pos[-1].isdigit():
+        return None
+    parts = [i for i, p in enumerate(positions)
+             if p.startswith(pos) and _MOVEMENT_TAIL.match(p[len(pos):])]
+    return (parts[0], parts[-1]) if parts else None
+
+
+def _range_end(left: str, right: str, index: dict, positions: list[str]) -> tuple[int, int] | None:
+    """The range's last position: RIGHT itself, or RIGHT on LEFT's medium
+    when it gives the track number only ("A1 to 3", "CD1-1 to 5")."""
+    tail = _POSITION_TAIL.search(left)
+    if tail and tail.start() and re.fullmatch(r'\d+[a-z]?', right):
+        found = _span(left[:tail.start()] + right, index, positions)
+        if found:
+            return found
+    return _span(right, index, positions)
+
+
+def _medium_run_end(first: int, prefix: str, positions: list[str]) -> int:
+    """CRD-1a: the index of the last position of a run of PREFIX's medium
+    ("bd2-", "a", "" for plain numbers) from FIRST onward."""
+    last = first
+    for j in range(first + 1, len(positions)):
+        p = positions[j]
+        if not (p.startswith(prefix) and p[len(prefix):][:1].isdigit()):
+            break
+        last = j
+    return last
+
+
+def _open_range_end(left: str, right: str, first: tuple[int, int], positions: list[str]) -> tuple[int, int] | None:
+    """CRD-1a: a range whose end is no position of the release ("BD2-5 to
+    BD2-24" on a disc of 19 tracks) runs from its start to the last position
+    of the end's medium (the start's, when the end gives a track number
+    only or its medium has no position after the start); one starting on a
+    movement ("CD6-3a to CD6-3k") to the last movement of that work."""
+    work = _MOVEMENT_START.match(left)
+    if work:
+        # (a range starting on a movement - "CD6-3a to CD6-3k" - ends at its work's last one)
+        stem, last = work.group(1), first[1]
+        for j in range(first[1] + 1, len(positions)):
+            if not (positions[j].startswith(stem) and _MOVEMENT_TAIL.match(positions[j][len(stem):])):
+                break
+            last = j
+        return last, last
+    tail = _POSITION_TAIL.search(left)
+    if not tail:
+        return None
+    start_medium = left[:tail.start()]
+    end_tail = _POSITION_TAIL.search(right)
+    end_medium = start_medium if (not end_tail or not end_tail.start()) else right[:end_tail.start()]
+    if end_medium != start_medium:
+        later = [j for j in range(first[0], len(positions))
+                 if positions[j].startswith(end_medium) and positions[j][len(end_medium):][:1].isdigit()]
+        if later:
+            return later[-1], later[-1]
+    last = _medium_run_end(first[1], start_medium, positions)
+    return last, last
+
+
+def credit_track_positions(spec, positions: list[str]) -> list[str] | None:
+    """CRD-1: the release positions a credit's `tracks` text names, or None
+    when no part of it names a position of the release (the credit is then
+    left off). POSITIONS: release_positions() of the release.
+
+    Parts are separated by commas (or ";" / "&"). A part is one position
+    ("CD1-5", "A3", "5") or a range, in release order, between two of them:
+    "A1 to A3", "CD1-1 to CD9-15", "A1\u2013A3", "1-3" (a hyphen is a range only
+    where the part is no position itself: "CD1-5" is disc 1's track 5). A
+    position naming a work the release lists by its movements names them.
+    CRD-1a: a part naming no position of the release is passed over, the
+    others still name theirs; a range whose end is missing runs from its
+    start to the end of that medium (_open_range_end)."""
+    positions = list(positions or [])
+    index: dict[str, int] = {}
+    for i, pos in enumerate(positions):
+        index.setdefault(pos, i)
+    out: list[str] = []
+    parts = [p for p in re.split(r'\s*[,;&]\s*', str(spec or '')) if p.strip()]
+    if not parts:
+        return None
+    for part in parts:
+        whole = normalize_position(part)
+        one = _span(whole, index, positions)
+        if one:
+            out.extend(positions[one[0]:one[1] + 1])
+            continue
+        first = last = None
+        pieces = _RANGE_WORD.split(part.strip())
+        if len(pieces) == 2:
+            left, right = normalize_position(pieces[0]), normalize_position(pieces[1])
+            first, last = _span(left, index, positions), _range_end(left, right, index, positions)
+            if first and not last:
+                last = _open_range_end(left, right, first, positions)
+        else:
+            for m in re.finditer('-', whole):
+                left, right = whole[:m.start()], whole[m.end():]
+                first, last = _span(left, index, positions), _range_end(left, right, index, positions)
+                if first and last:
+                    break
+            else:
+                # (no hyphen made a range of two positions: the first that starts at one, its
+                # end missing - "5-24" on a disc of 19)
+                for m in re.finditer('-', whole):
+                    left, right = whole[:m.start()], whole[m.end():]
+                    first = _span(left, index, positions)
+                    if first and right[:1].isalnum():
+                        last = _open_range_end(left, right, first, positions)
+                        break
+                    first = None
+        if not first or not last or last[1] < first[0]:
+            continue                                   # (CRD-1a: this part names nothing)
+        out.extend(positions[first[0]:last[1] + 1])
+    return list(dict.fromkeys(out)) or None
+
+
+# CRD-1b: the Discogs format names of each kind of video disc a role can name
+_VIDEO_DISC_FORMATS = {'blu-ray': ('blu-ray', 'blu-ray-r', 'bd'),
+                       'dvd': ('dvd', 'dvdr', 'dvd-r', 'hd dvd', 'hd dvd-r')}
+_VIDEO_ONLY_FORMATS = ('vhs', 'laserdisc', 'umd', 'betamax', 'video', 'cdv', 'vcd', 'svcd')
+_VIDEO_POSITION = re.compile(r'^\s*(?:(?P<bd>bd|blu-?ray|br)|(?P<dvd>(?:hd-?)?dvd))\s*\d*\s*[-.]', re.I)
+
+
+def track_credit_scope(release) -> tuple | None:
+    """CRD-1: (the release's album-wide credits, [(credit, {positions it
+    names})], [(credit, video disc kind)]) for a release with credits scoped
+    to its tracks; None when it has none. A credit whose track list names no
+    position of the release is left out - never spread to every track."""
+    if not isinstance(release, dict):
+        return None
+    wide, scoped = split_scoped_credits(release.get('extraartists') or [])
+    if not scoped:
+        return None
+    positions = release_positions(release.get('tracklist'))
+    named, video = [], []
+    for credit in scoped:
+        if not str(credit.get('tracks') or '').strip():
+            kind = video_disc_of_role(credit.get('role'))      # (CRD-1b: that disc's tracks only)
+            if kind:
+                video.append((credit, kind))
+            continue
+        names = credit_track_positions(credit.get('tracks'), positions)
+        if names:
+            named.append((credit, set(names)))
+    return (wide, named, video) if named or video else None
+
+
+def track_video_kinds(position, release) -> set:
+    """CRD-1b: the kinds of video disc a track is on - {"blu-ray", "video"},
+    {"dvd", "video"}, {"video"} or none: from its position where that names
+    a video disc ("BD1-3", "DVD2-1"; "BR-4" only where the release lists a
+    Blu-ray), else from the release's one format when it has one only."""
+    m = _VIDEO_POSITION.match(str(position or ''))
+    names = [str(f.get('name') or '').strip().casefold() for f in (release or {}).get('formats') or ()
+             if isinstance(f, dict) and str(f.get('name') or '').strip().casefold() not in _NO_CARRIER]
+    if m and not (m.group('bd') and m.group('bd').casefold() == 'br'
+                  and not any(n in _VIDEO_DISC_FORMATS['blu-ray'] for n in names)):
+        return {'blu-ray' if m.group('bd') else 'dvd', 'video'}
+    if len(set(names)) != 1:
+        return set()
+    for kind, formats in _VIDEO_DISC_FORMATS.items():
+        if names[0] in formats:
+            return {kind, 'video'}
+    return {'video'} if names[0] in _VIDEO_ONLY_FORMATS else set()
+
+
+def track_credits(entry, scope, release=None) -> dict:
+    """CRD-1: the credit tags of one Discogs track (a tracklist entry) from
+    the credits naming it - its position, the work it is a movement of, or
+    a movement of it (a credit naming "CD6-3a" names the work "CD6-3" listed
+    as one track) - and CRD-1b the video roles of its own disc's kind; each
+    tag with the album-wide credits of that tag beside them (the track's tag
+    replaces the album's). {} when no credit names it."""
+    if not scope or not isinstance(entry, dict):
+        return {}
+    wide, named, video = scope
+    keys = {normalize_position(entry.get('position'))} - {''}
+
+    def names_it(names):
+        if keys & names:
+            return True
+        for n in names:
+            work = _MOVEMENT_START.match(n)
+            if work and work.group(1) in keys:
+                return True
+        return False
+    mine = [c for c, names in named if keys and names_it(names)]
+    if video:
+        kinds = track_video_kinds(entry.get('position'), release)
+        mine += [c for c, kind in video if kind in kinds]
+    if not mine:
+        return {}
+    combined = extract_credits(list(wide) + mine)
+    return {k: combined[k] for k in extract_credits(mine) if k in combined}
+
+
+def _with_track_credits(entry, scope, release) -> dict:
+    credits = track_credits(entry, scope, release)
+    return dict(entry, **{'~discogs_credits': credits}) if credits else entry
 
 
 def extract_company_credits(companies: list[dict]) -> dict[str, list[str]]:
@@ -768,7 +1128,10 @@ def release_barcode(release) -> str:
     """The release's barcode as digits (TAG: never Discogs' printed text with its spaces and
     dashes): its "Scanned" entry first (what the bars encode), then the others; "" when none
     is a valid barcode. Yellowjackets - Club Nocturne: "0 9362-47031-2 9" (Text) and
-    "0093624703129" (Scanned) -> "093624703129"."""
+    "0093624703129" (Scanned) -> "093624703129". BAR-10: none valid, the first entry whose
+    digits are of a barcode's length (8, 12, 13, 14) as those digits, else the first entry of 8
+    to 14 digits as Discogs has it, its spaces taken out ("88561-1024-2", a catalogue number,
+    stays as it is); "" for anything shorter."""
     ids = [i for i in (release or {}).get('identifiers') or ()
            if isinstance(i, dict) and i.get('type') == 'Barcode' and i.get('value')]
     ids.sort(key=lambda i: 0 if 'scan' in str(i.get('description') or '').casefold() else 1)
@@ -776,9 +1139,12 @@ def release_barcode(release) -> str:
         got = barcode_digits(i['value'])
         if got:
             return got
-    # (none valid: the digits as Discogs has them, never its spaces and dashes)
+    # (none valid: the digits as Discogs has them where they make a barcode's length, never its
+    # spaces and dashes; any other number of 8 to 14 digits as it is)
     digits = [re.sub(r'\D', '', str(i['value'])) for i in ids]
-    return next((x for x in digits if 8 <= len(x) <= 14), '')
+    found = next((x for x in digits if len(x) in (8, 12, 13, 14)), '')
+    return found or next((str(i['value']).replace(' ', '') for i, x in zip(ids, digits)
+                          if 8 <= len(x) <= 14), '')
 
 
 def extract_discogs_fields(release: dict[str, Any]) -> dict[str, str | list[str]]:
@@ -807,18 +1173,24 @@ def extract_discogs_fields(release: dict[str, Any]) -> dict[str, str | list[str]
         # catalogue number; that is not a catalogue number.
         catnos = dedupe(entry.get('catno', '') for entry in labels
                         if str(entry.get('catno') or '').strip().casefold() != 'none')
-        # a "catalogue number" that is the release's barcode is no catalogue number (Derek
-        # Sherinian - Mythology: "6 93723 40582 7" listed beside IOMCD 191 and IOMACD 2099)
-        barcode_digits = {re.sub(r'\D', '', str(i.get('value') or '')).lstrip('0')
-                          for i in release.get('identifiers') or () if i.get('type') == 'Barcode'} - {''}
-        catnos = [c for c in catnos if not (re.fullmatch(r'[\d\s-]+', str(c).strip())
-                                            and re.sub(r'\D', '', str(c)).lstrip('0') in barcode_digits)]
+        # BAR-15: a "catalogue number" that is the release's barcode, listed beside real ones, is
+        # no catalogue number (Derek Sherinian - Mythology: "6 93723 40582 7" beside IOMCD 191 and
+        # IOMACD 2099); the label's only one stays (Reprise numbers some releases by their barcode)
+        barcodes = {re.sub(r'\D', '', str(i.get('value') or '')).lstrip('0')
+                    for i in release.get('identifiers') or () if i.get('type') == 'Barcode'} - {''}
+        own = [c for c in catnos if not (re.fullmatch(r'[\d\s-]+', str(c).strip())
+                                         and re.sub(r'\D', '', str(c)).lstrip('0') in barcodes)]
+        catnos = own or catnos
         if label_names:
             out['label'] = label_names
         if catnos:
             out['catalognumber'] = catnos
             out['discogs_catalognumber'] = catnos
 
+    # BAR-10/BAR-11: a barcode, as the digits its bars encode - the "Scanned" entry first, then
+    # the first other entry whose check digit holds; the number printed under the bars that
+    # Discogs often lists first as "Text" ("88561-1024-2", the catalogue number) only when no
+    # entry is a barcode, and never with its spaces and dashes
     barcode = release_barcode(release)
     if barcode:
         out['barcode'] = barcode
@@ -874,7 +1246,8 @@ def extract_discogs_fields(release: dict[str, Any]) -> dict[str, str | list[str]
         # options page, since it can be noisy.
         out['discogs_notes'] = notes.strip()
 
-    out.update(extract_credits(release.get('extraartists', [])))
+    # CRD-1: album-wide credits only; credits naming their tracks go on those tracks
+    out.update(extract_credits(split_scoped_credits(release.get('extraartists', []))[0]))
     out.update(extract_company_credits(release.get('companies', [])))
     out.update(extract_remaining_release_fields(release))
 
@@ -923,6 +1296,14 @@ def extract_remaining_release_fields(release: dict[str, Any]) -> dict[str, str |
         # MusicBrainz's official/promotion/bootleg releasestatus — keep it
         # under its own name rather than colliding with a different concept.
         out['discogs_status'] = str(status).strip()
+
+    # BOOT-1: a release Discogs lists as "Unofficial Release" (a format
+    # description) is a bootleg - releasestatus as MusicBrainz writes it.
+    for fmt in release.get('formats', []) or []:
+        descriptions = fmt.get('descriptions') if isinstance(fmt, dict) else None
+        if any(str(d).strip().casefold() == 'unofficial release' for d in descriptions or []):
+            out['releasestatus'] = 'bootleg'
+            break
 
     # Every identifier type, not just Barcode (Label Code, Matrix / Runout,
     # Rights Society, Mastering SID Code, ASIN, ...).
@@ -981,6 +1362,20 @@ def extract_remaining_release_fields(release: dict[str, Any]) -> dict[str, str |
 
 
 def parse_discs(release: dict[str, Any]) -> list[dict]:
+    """Split a Discogs tracklist into discs (_parse_discs), each track that a
+    credit scoped to its tracks names (CRD-1) carrying those credits as
+    "~discogs_credits" - mapped by extract_track_fields(). Such a track is a
+    copy of the release's entry; the release itself is never changed."""
+    discs = _parse_discs(release)
+    scope = track_credit_scope(release)
+    if not scope:
+        return discs
+    for disc in discs:
+        disc['tracks'] = [_with_track_credits(entry, scope, release) for entry in disc['tracks']]
+    return discs
+
+
+def _parse_discs(release: dict[str, Any]) -> list[dict]:
     """Split a Discogs tracklist into discs.
 
     Handles both real Discogs conventions (per their Database Guidelines
@@ -1032,6 +1427,14 @@ def parse_discs(release: dict[str, Any]) -> list[dict]:
                 disc['title'] = heading
         return discs
 
+    # --- convention 1b: a medium's name and the track's number ("CD-1" ... "CD-11", "DVD") --
+    # TRK-3: one disc per medium named, in order; headings between ("Bonus Track") are sections
+    # of that disc, never discs of their own (Mogwai - Mr. Beast, Blu-spec CD + DVD: the bonus
+    # track was numbered 1 of a second disc)
+    by_medium = _split_by_medium(tracklist, release)
+    if by_medium is not None:
+        return by_medium
+
     # --- convention 2: heading rows ------------------------------------
     current: dict | None = None
     for entry in tracklist:
@@ -1069,6 +1472,64 @@ def parse_discs(release: dict[str, Any]) -> list[dict]:
     if not discs:
         return []
     return discs
+
+
+_MEDIUM_POSITION_RE = re.compile(r'^\s*(cd|dvd|bd|blu-?ray|sacd|vhs|cdr?|hdcd)\s*(?:[-.]\s*(\d+))?\s*$', re.IGNORECASE)
+
+
+def _medium_key(name: str) -> str:
+    """One name for a medium, as a position or a format writes it ("Blu-ray" / "BD")."""
+    key = re.sub(r'[\s\-]', '', str(name or '').casefold())
+    return {'bd': 'bluray', 'hdcd': 'cd'}.get(key, key)
+
+
+def _split_by_medium(tracklist: list[dict], release: dict | None = None) -> list[dict] | None:
+    """TRK-3: discs by the medium each track's position names ("CD-1" ... "CD-11", "DVD"):
+    one disc per medium, in the order they first come; None unless every track's position is
+    of that form (a disc-numbered "CD1-1" or a plain "1" is read by the other conventions),
+    and unless each medium named is ONE disc: where the release lists formats, each medium
+    is there with quantity 1 (CD + DVD); where it lists none, two media or more are named.
+    A 2-CD set numbered "CD-1" ... "CD-12" across its discs is read by the other conventions
+    (its "CD 1" / "CD 2" headings), never merged into one disc."""
+    tracks = [e for e in tracklist if (e.get('type_') or 'track') == 'track']
+    if not tracks:
+        return None
+    keys = []
+    for entry in tracks:
+        m = _MEDIUM_POSITION_RE.match(str(entry.get('position') or ''))
+        if not m:
+            return None
+        keys.append(_medium_key(m.group(1)))
+    formats = [f for f in ((release or {}).get('formats') or []) if isinstance(f, dict)]
+    if formats:
+        qty: dict[str, int] = {}
+        for fmt in formats:
+            try:
+                n = int(str(fmt.get('qty') or '1').strip())
+            except (TypeError, ValueError):
+                n = 1
+            k = _medium_key(fmt.get('name'))
+            qty[k] = qty.get(k, 0) + n
+        if any(qty.get(k) != 1 for k in set(keys)):
+            return None                                  # (a medium of several discs, or unlisted)
+    elif release is not None and len(set(keys)) < 2:
+        return None                                      # (one medium, its disc count unknown)
+    if not any(_MEDIUM_POSITION_RE.match(str(e.get('position') or '')).group(2) for e in tracks):
+        return None                                      # (no track numbers at all: not this form)
+    last = {}
+    for entry, key in zip(tracks, keys):                 # (numbers restarting: "CD-1, CD-2, CD-1" is
+        m = _MEDIUM_POSITION_RE.match(str(entry.get('position') or ''))   # two CDs - not this form)
+        if m.group(2):
+            if int(m.group(2)) <= last.get(key, 0):
+                return None
+            last[key] = int(m.group(2))
+    order, discs = [], {}
+    for entry, key in zip(tracks, keys):
+        if key not in discs:
+            order.append(key)
+            discs[key] = {'number': len(order), 'title': '', 'tracks': []}
+        discs[key]['tracks'].append(entry)
+    return [discs[k] for k in order]
 
 
 _DISC_NUMBER_WORDS = ('one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve'
@@ -1157,6 +1618,10 @@ def _declared_disc_total(release: dict[str, Any]) -> int | None:
         if str(fmt.get('name') or '').strip().casefold() in _NON_DISC_MEDIA:
             total += 1
             continue
+        # the box or the "All Media" wrapper around a set's media is no disc of
+        # its own (2 LPs and a CD under "All Media" are three discs, not four)
+        if str(fmt.get('name') or '').strip().casefold() in _NO_CARRIER:
+            continue
         try:
             total += int(str(fmt.get('qty') or '1').strip())
         except (TypeError, ValueError):
@@ -1188,6 +1653,16 @@ def extract_disc_fields(disc: dict, total_discs: int) -> dict[str, str]:
 # Discogs tracklist or it comes from nowhere.
 
 
+def once_title(title) -> str:
+    """A Discogs track title that repeats itself around " | " ("In The Beginning Was | In The
+    Beginning Was", release 33658254) written once; any other title as it is."""
+    title = str(title or '').strip()
+    parts = [p.strip() for p in title.split(' | ')]
+    if len(parts) > 1 and all(p and p.casefold() == parts[0].casefold() for p in parts):
+        return parts[0]
+    return title
+
+
 def extract_track_fields(track: dict, position: int, total: int) -> dict[str, str]:
     """Tags for one audio track from a Discogs tracklist.
 
@@ -1198,7 +1673,7 @@ def extract_track_fields(track: dict, position: int, total: int) -> dict[str, st
     `tracknumber` tag can hold.
     """
     out: dict[str, str] = {}
-    title = str(track.get('title') or '').strip()
+    title = once_title(track.get('title'))
     if title:
         out['title'] = title
     out['tracknumber'] = str(position)
@@ -1217,6 +1692,9 @@ def extract_track_fields(track: dict, position: int, total: int) -> dict[str, st
     duration = str(track.get('duration') or '').strip()
     if duration:
         out['~discogs_track_length'] = duration
+    # CRD-1: the credits naming this track (parse_discs), each tag with the album's beside them
+    for tag, names in (track.get('~discogs_credits') or {}).items():
+        out[tag] = list(names)
     return out
 
 
@@ -1491,6 +1969,7 @@ def discogs_release_id_from_mb(release_node: dict[str, Any] | None) -> str | Non
 # for digital releases, a quantity of cartridges/reels for tape. Treated as a
 # single logical disc so disc mapping never invents extra discs.
 _NON_DISC_MEDIA = frozenset({'file', 'memory stick', 'umd'})
+_NO_CARRIER = frozenset({'box set', 'all media'})   # (no medium of their own)
 
 
 def release_disc_count(release: dict[str, Any]) -> int:
@@ -1513,6 +1992,10 @@ def release_disc_count(release: dict[str, Any]) -> int:
         # single digital album into six phantom discs during disc mapping.
         if str(fmt.get('name') or '').strip().casefold() in _NON_DISC_MEDIA:
             total += 1
+            continue
+        # the box or the "All Media" wrapper around a set's media is no disc of
+        # its own (2 LPs and a CD under "All Media" are three discs, not four)
+        if str(fmt.get('name') or '').strip().casefold() in _NO_CARRIER:
             continue
         try:
             total += int(str(fmt.get('qty') or '1').strip())

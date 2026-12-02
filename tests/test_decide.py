@@ -122,6 +122,23 @@ class Decide(unittest.TestCase):
         self.assertEqual(dd.musicbrainz_proven({}, bar, {'barcode': '0614223116013'}), 'your barcode is on it')
         self.assertEqual(dd.musicbrainz_proven({'discid_on': 'other:x'}, bar, {'barcode': '5099902894829'}), '')
 
+    def test_your_barcode_names_its_musicbrainz_release(self):
+        # P4 / PRF-1: a download's shop UPC (your own barcode) on one MusicBrainz release - your
+        # copy is that release, not the one Picard matched (Lord Huron - The Cosmic Selector Vol. 1)
+        album = self._copy('Lateralus (2001) [Vinyl Rip Zomba 614223116013]', log=False)
+
+        class Http:
+            def __init__(self, ids):
+                self.ids = ids
+
+            def get_json(self, url, host):
+                return {'releases': [{'id': i, 'barcode': '614223116013'} for i in self.ids]}
+        self.assertEqual(dd.musicbrainz_by_barcode(Http(['rel-1']), album, {'barcode': '5099902894829'}, 'other'),
+                         'rel-1')
+        self.assertEqual(dd.musicbrainz_by_barcode(Http(['rel-1', 'rel-2']), album, {}, 'other'), '')  # (several)
+        self.assertEqual(dd.musicbrainz_by_barcode(Http(['rel-1']), album, {'barcode': '614223116013'}, 'x'),
+                         '')                                                    # (the match carries it)
+
     def test_number_two_pressings_share_proves_neither(self):
         album = self._copy('Nightfall (1987) [Active, ACTLP 1]', log=False)
         http = FakeHttp([release(1, 'ACTLP 1'), release(2, 'ACTLP 1', country='Germany')])
