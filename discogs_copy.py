@@ -127,27 +127,27 @@ def edition_of(m, mode: str, hd: bool = False) -> str:
 
 
 def rip_edition(m, facts: dict) -> str:
-    """TagMender's VIN-12 (with ED-2 and VIN-3): a vinyl rip's Album tag names the rip as its
-    folder does - "1977 Vinyl Rip PBTHAL SRM-1-1184 ripped 2012": the pressing's year, the
-    ripper and his name for the transfer, the pressing's catalogue number, the year ripped (each
-    where known), never the resolution nor the equipment. Always, whatever the edition option
-    (VIN-3: "a vinyl rip still gets [Vinyl Rip ...]"). A pressing not proven yours
-    (discogs_pressing=unproven), or a release that is no record: "Vinyl Rip" and the ripper,
-    never another pressing's year or catalogue number. "" when the copy is no vinyl rip."""
+    """TagMender's VIN-12 / VIN-13 (with ED-2, VIN-3 and VIN-11): a vinyl rip's Album tag names the
+    rip as its folder does - "1977 Vinyl Rip PBTHAL SRM-1-1184 ripped 2012" - always, whatever the
+    edition option; the pressing not proven yours (discogs_pressing=unproven), or a release that is
+    no record: "Vinyl Rip PBTHAL ripped 2012", never another pressing's year or catalogue number;
+    never a barcode a database lists as the catalogue number. TagMender's own function
+    (tm_editions.album_rip_edition), so both write the same. "" when the copy is no vinyl rip."""
     if facts.get('mark') != tmarks.VINYL:
         return ''
     rip = facts.get('rip') or {}
-    base, catno = 'Vinyl Rip', ''
-    if _get(m, 'discogs_pressing')[:1] != ['unproven']:
-        ed = ted.edition(edition_tags(m), 'edition_year')
-        if ed.endswith('Vinyl Rip'):            # (the release is the record: its year and number)
-            base = ed
-            number = ''.join(_get(m, 'catalognumber')[:1]).strip()
-            catno = tvr._CATNO_FORMAT_TAIL.sub('', number).strip() if number.casefold() != '[none]' else ''
-    year = str(rip.get('year') or '')
-    words = [base, rip.get('ripper') or '', (rip.get('version') or '') if rip.get('ripper') else '',
-             catno, f'ripped {year}' if year else '']
-    return ' '.join(w for w in words if w)
+    t = edition_tags(m)
+    t['~rip_vinyl'] = ['1']
+    if _get(m, 'discogs_pressing')[:1] == ['unproven']:
+        t['~edition_unproven'] = ['1']
+    number = ''.join(_get(m, 'catalognumber')[:1]).strip()
+    if number and number.casefold() != '[none]':
+        t['~rip_catalog'] = [tvr._CATNO_FORMAT_TAIL.sub('', number).strip() or number]
+    for key, value in (('~ripper', rip.get('ripper')), ('~rip_version', rip.get('version') if rip.get('ripper') else ''),
+                       ('~rip_year', rip.get('year'))):
+        if value:
+            t[key] = [str(value)]
+    return ted.album_rip_edition(t, 'edition_year')
 
 
 def titled(album: str, ed: str, previous: str = '') -> str:

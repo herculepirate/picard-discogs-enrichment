@@ -94,7 +94,7 @@ AA_DEP_ROOTS = {"comp": ["is_various", "is_single_compilation", "discogs_hints",
                          "HIDDEN_VA", "HIDDEN_COMPILATION"],
                 "cls": ["genre_kind"]}
 # the edition in the album title (naming.edition, ED-1..7) and ED-6's generic version mark
-EDITION_ROOTS = {"naming": ["edition", "edition_name", "edition_parts", "EDITIONS"],
+EDITION_ROOTS = {"naming": ["edition", "edition_name", "edition_parts", "EDITIONS", "album_rip_edition"],
                  "plan": ["_GENERIC_VERSION_MARK"]}
 # a vinyl rip's own comment line (VIN-4)
 VINYLRIP_ROOTS = {"vinylrip": ["describe", "comment_line", "merged_values", "resolution_of", "resolution_name",
