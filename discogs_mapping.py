@@ -246,7 +246,7 @@ def extract_credits(extraartists: list[dict]) -> dict[str, list[str]]:
         role_text_no_brackets = re.sub(r'\[[^\]]*\]', '', role_text)
         for role in role_text_no_brackets.split(','):
             role = role.strip()
-            if not role:
+            if not role or is_featuring_role(role):   # (CRD-3: the track's artist: featured_artist)
                 continue
             tag = _role_tag(role)                      # (ORG-1: jobs are no performers)
             out.setdefault(tag, [])
@@ -531,6 +531,65 @@ _VIDEO_ONLY_FORMATS = ('vhs', 'laserdisc', 'umd', 'betamax', 'video', 'cdv', 'vc
 _VIDEO_POSITION = re.compile(r'^\s*(?:(?P<bd>bd|blu-?ray|br)|(?P<dvd>(?:hd-?)?dvd))\s*\d*\s*[-.]', re.I)
 
 
+# ---------------------------------------------------------------------------
+# CRD-3: the credits Discogs lists under a track itself
+# ---------------------------------------------------------------------------
+
+def is_featuring_role(role) -> bool:
+    """CRD-3: a Discogs "Featuring" role (its "[...]" qualifier aside)."""
+    return re.sub(r'\[[^\]]*\]', '', str(role or '')).strip().casefold() in ('featuring', 'feat.', 'feat', 'ft.')
+
+
+def track_own_credits(tracklist) -> list[tuple[dict, set]]:
+    """CRD-3 (user, 2026-12-03: every credit Discogs gives is kept): the credits a release lists
+    under its tracks themselves - each tracklist entry's own "extraartists", a sub-track's and an
+    index entry's (its movements') too - as [(credit, {its track's normalized position})]: the
+    same as a release credit naming that one track (CRD-1), so they are scoped, pooled (CRD-2)
+    and written the same way. Most releases list their writers and players so (Nick Mulvey -
+    First Mind: every cello, viola and drum of it), and none of them was read before. A track
+    without a position cannot be named: its credits are left off."""
+    out: list[tuple[dict, set]] = []
+    for entry in tracklist or []:
+        if not isinstance(entry, dict):
+            continue
+        pos = normalize_position(entry.get('position'))
+        if pos:
+            for credit in entry.get('extraartists') or ():
+                if isinstance(credit, dict) and str(credit.get('role') or '').strip():
+                    out.append((dict(credit, tracks=str(entry.get('position'))), {pos}))
+        out.extend(track_own_credits(entry.get('sub_tracks')))
+    return out
+
+
+def featured_names(credits) -> list[str]:
+    """CRD-3: the artists CREDITS name with a Featuring role, as credited, once each."""
+    out: list[str] = []
+    for credit in credits or ():
+        if isinstance(credit, dict) and any(is_featuring_role(r) for r in split_roles(credit.get('role'))):
+            name = clean_artist_name(credit.get('anv') or credit.get('name'))
+            if name and all(fold_for_compare(name) != fold_for_compare(n) for n in out):
+                out.append(name)
+    return out
+
+
+def featured_artist(entry, release=None, scope=None) -> str:
+    """CRD-3: a track's artist with the artists it features ("Low Roar feat. Emma Lindstr\u00f6m"):
+    Discogs credits a featured artist as a Featuring credit - under the track, naming it at the
+    release, or album-wide - as often as in the track's artist; both say the same. The track's own
+    artist, else the release's; '' when it features none (or names each already)."""
+    if not isinstance(entry, dict):
+        return ''
+    credits = list(scope[0]) + credits_naming(entry, scope, release) if scope else \
+        [c for c, _names in track_own_credits([entry])]
+    names = featured_names(credits)
+    if not names:
+        return ''
+    base = format_artist_credit(entry.get('artists')) or format_artist_credit((release or {}).get('artists'))
+    have = fold_for_compare(base)
+    names = [n for n in names if fold_for_compare(n) not in have]
+    return f"{base} feat. {' & '.join(names)}" if base and names else ''
+
+
 def track_credit_scope(release) -> tuple | None:
     """CRD-1: (the release's album-wide credits, [(credit, {positions it
     names})], [(credit, video disc kind)]) for a release with credits scoped
@@ -539,8 +598,6 @@ def track_credit_scope(release) -> tuple | None:
     if not isinstance(release, dict):
         return None
     wide, scoped = split_scoped_credits(release.get('extraartists') or [])
-    if not scoped:
-        return None
     positions = release_positions(release.get('tracklist'))
     named, video = [], []
     for credit in scoped:
@@ -552,7 +609,8 @@ def track_credit_scope(release) -> tuple | None:
         names = credit_track_positions(credit.get('tracks'), positions)
         if names:
             named.append((credit, set(names)))
-    return (wide, named, video) if named or video else None
+    named += track_own_credits(release.get('tracklist'))         # CRD-3
+    return (wide, named, video) if named or video or featured_names(wide) else None
 
 
 def track_video_kinds(position, release) -> set:
@@ -581,8 +639,17 @@ def track_credits(entry, scope, release=None) -> dict:
     as one track) - and CRD-1b the video roles of its own disc's kind; each
     tag with the album-wide credits of that tag beside them (the track's tag
     replaces the album's). {} when no credit names it."""
-    if not scope or not isinstance(entry, dict):
+    mine = credits_naming(entry, scope, release)
+    if not mine:
         return {}
+    combined = extract_credits(list(scope[0]) + mine)
+    return {k: combined[k] for k in extract_credits(mine) if k in combined}
+
+
+def credits_naming(entry, scope, release=None) -> list[dict]:
+    """CRD-1: the credits of SCOPE (track_credit_scope) naming this track (track_credits)."""
+    if not scope or not isinstance(entry, dict):
+        return []
     wide, named, video = scope
     keys = {normalize_position(entry.get('position'))} - {''}
 
@@ -598,15 +665,14 @@ def track_credits(entry, scope, release=None) -> dict:
     if video:
         kinds = track_video_kinds(entry.get('position'), release)
         mine += [c for c, kind in video if kind in kinds]
-    if not mine:
-        return {}
-    combined = extract_credits(list(wide) + mine)
-    return {k: combined[k] for k in extract_credits(mine) if k in combined}
+    return mine
 
 
 def _with_track_credits(entry, scope, release) -> dict:
     credits = track_credits(entry, scope, release)
-    return dict(entry, **{'~discogs_credits': credits}) if credits else entry
+    out = dict(entry, **{'~discogs_credits': credits}) if credits else entry
+    featured = featured_artist(entry, release, scope)               # CRD-3
+    return dict(out, **{'~discogs_featured_artist': featured}) if featured else out
 
 
 # ---------------------------------------------------------------------------
@@ -1046,6 +1112,19 @@ def settle_artist_credits(metadata, before: dict, supplied=(), prefer_mb_names: 
 
         if same_artist_name(snap.get('value'), value):
             continue                         # untouched and not a known collaboration
+
+        lead, feat, rest = str(value[0]).partition(' feat. ') if len(value) == 1 else ('', '', '')
+        if feat and names and (credit_names_same_artists([lead], names) or same_artist_name(snap.get('value'), lead)):
+            # CRD-3: MusicBrainz's artists featuring more (a Discogs Featuring credit, featured_artist):
+            # nobody renamed - the credit stays as written, MusicBrainz's artists and IDs with it
+            if len(names) > 1 or metadata.getall(spec['plural']):
+                metadata[spec['plural']] = list(names)
+            if len(ids) == len(names):
+                metadata[spec['ids']] = list(ids)
+            if len(sorts) == len(names) and len(names) == 1:
+                metadata[spec['sort']] = f'{sorts[0]} feat. {rest}'
+            changes.append(f'{field}: {value} kept (MusicBrainz\'s {names} featuring more)')
+            continue
 
         full = _complete_discogs_artists(discogs_artists, value, ids)
         if prefer_mb_names and full:
@@ -1816,6 +1895,11 @@ def extract_track_fields(track: dict, position: int, total: int) -> dict[str, st
         if credit:
             out['artist'] = credit
             out['artistsort'] = credit
+    # CRD-3: the artists it features join its artist (parse_discs; else its own credits)
+    featured = track.get('~discogs_featured_artist') or featured_artist(track)
+    if featured:
+        out['artist'] = featured
+        out['artistsort'] = featured
 
     duration = str(track.get('duration') or '').strip()
     if duration:
