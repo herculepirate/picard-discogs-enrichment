@@ -2423,6 +2423,14 @@ class DiscogsOptionsPage(OptionsPage):
         layout.addLayout(row)
         self.ed_version_tags_checkbox = QtWidgets.QCheckBox(
             'With it, ALBUMVERSION and RELEASECOMMENT tags (for LMS and other media servers)', self)
+        self.ed_audiophile_checkbox = QtWidgets.QCheckBox(
+            'Name audiophile pressings ([1994 MFSL] instead of [1994 Remaster])', self)
+        self.ed_audiophile_checkbox.setToolTip(
+            'An edition from an audiophile label or series is named after it: [1994 MFSL],\n'
+            '[2010 MFSL SACD], [1991 Chesky] - Mobile Fidelity, DCC, Audio Fidelity, Analogue\n'
+            'Productions, Speakers Corner, XRCD and others; only for a pressing your copy proves.\n'
+            'In the Album tag as set above, and as %_audiophile% for the file naming script\n'
+            "(TagMender's edition lines name the folder with it).")
         self.mark_grouping_checkbox = QtWidgets.QCheckBox(
             'Mark HD audio, vinyl and tape rips in Grouping', self)
         self.mark_grouping_checkbox.setToolTip(
@@ -2441,7 +2449,7 @@ class DiscogsOptionsPage(OptionsPage):
         self.comp_flags_checkbox = QtWidgets.QCheckBox(
             'Compilations: also write ITUNESCOMPILATION and COMP (FLAC, Ogg, Opus, APE, WavPack)', self)
         self.comp_grouping_checkbox = QtWidgets.QCheckBox('Compilations: set Grouping to Compilation', self)
-        for w in (self.ed_version_tags_checkbox, self.mark_grouping_checkbox, self.vinyl_comment_checkbox,
+        for w in (self.ed_version_tags_checkbox, self.ed_audiophile_checkbox, self.mark_grouping_checkbox, self.vinyl_comment_checkbox,
                   self.comments_remove_checkbox, self.comp_single_checkbox, self.comp_flags_checkbox,
                   self.comp_grouping_checkbox):
             layout.addWidget(w)
@@ -2701,6 +2709,7 @@ class DiscogsOptionsPage(OptionsPage):
         self.aa_bands_checkbox.setChecked(True)
         self.ed_album_combo.setCurrentIndex(0)
         self.ed_version_tags_checkbox.setChecked(True)
+        self.ed_audiophile_checkbox.setChecked(True)
         self.mark_grouping_checkbox.setChecked(True)
         self.vinyl_comment_checkbox.setChecked(True)
         self.comments_remove_checkbox.setChecked(False)
@@ -2760,6 +2769,7 @@ class DiscogsOptionsPage(OptionsPage):
         i = self.ed_album_combo.findData(str(s['ed_album'] or 'off'))
         self.ed_album_combo.setCurrentIndex(max(0, i))
         self.ed_version_tags_checkbox.setChecked(bool(s['ed_version_tags']))
+        self.ed_audiophile_checkbox.setChecked(bool(s['ed_audiophile']))
         self.mark_grouping_checkbox.setChecked(bool(s['mark_grouping']))
         self.vinyl_comment_checkbox.setChecked(bool(s['vinyl_comment']))
         self.comments_remove_checkbox.setChecked(str(s['comments'] or 'keep') == 'remove')
@@ -2821,6 +2831,7 @@ class DiscogsOptionsPage(OptionsPage):
         s['aa_lead'] = self.aa_lead_checkbox.isChecked()
         s['ed_album'] = self.ed_album_combo.currentData() or 'off'
         s['ed_version_tags'] = self.ed_version_tags_checkbox.isChecked()
+        s['ed_audiophile'] = self.ed_audiophile_checkbox.isChecked()
         s['mark_grouping'] = self.mark_grouping_checkbox.isChecked()
         s['vinyl_comment'] = self.vinyl_comment_checkbox.isChecked()
         s['comments'] = 'remove' if self.comments_remove_checkbox.isChecked() else 'keep'

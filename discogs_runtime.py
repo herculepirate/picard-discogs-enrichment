@@ -80,6 +80,7 @@ DEFAULTS: dict[str, Any] = {
     # the vinyl rip's comment line, comments kept or removed, compilation flags, genres
     'ed_album': 'off',
     'ed_version_tags': True,
+    'ed_audiophile': True,          # ED-9: [1994 MFSL] for an audiophile organization's pressing
     'mark_grouping': True,
     'vinyl_comment': True,
     'comments': 'keep',

@@ -86,6 +86,7 @@ def prefs(settings) -> dict:
     return {
         'edition': mode if mode in EDITION_MODES else 'off',
         'version_tags': bool(g('ed_version_tags', True)),
+        'audiophile': bool(g('ed_audiophile', True)),
         'grouping': bool(g('mark_grouping', True)),
         'vinyl_comment': bool(g('vinyl_comment', True)),
         'comments': str(g('comments', 'keep') or 'keep'),
@@ -124,10 +125,13 @@ def _get(m, key) -> list[str]:
     return [str(v) for v in values if str(v).strip()]
 
 
-def edition_tags(m, hd: bool = False) -> dict:
-    """The tags naming.edition reads, from one metadata object (and the copy's HD, ED-5)."""
+def edition_tags(m, hd: bool = False, audiophile: bool = True) -> dict:
+    """The tags naming.edition reads, from one metadata object (and the copy's HD, ED-5). ED-9: the
+    label, catalogue number and Discogs series name an audiophile organization's pressing - never
+    with the option off, nor for a pressing not proven yours (discogs_pressing=unproven)."""
     t = {}
-    for key in ('media', 'date', 'originaldate', 'originalyear', 'releasestatus', 'album'):
+    for key in ('media', 'date', 'originaldate', 'originalyear', 'releasestatus', 'album', 'label',
+                'catalognumber', 'discogs_series'):
         v = _get(m, key)
         if v:
             t[key] = v
@@ -141,15 +145,25 @@ def edition_tags(m, hd: bool = False) -> dict:
         t['releasecomment'] = comment
     if hd:
         t['~edition_hd'] = ['1']
+    if not audiophile or _get(m, 'discogs_pressing')[:1] == ['unproven']:
+        t['~audiophile_off'] = ['1']
     return t
 
 
-def edition_of(m, mode: str, hd: bool = False) -> str:
-    """TagMender's edition for this release ("2004 Remaster", "Vinyl Rip", "HD"), "" for none."""
-    return ted.edition(edition_tags(m, hd), mode) if mode in ted.EDITIONS and mode != 'off' else ''
+def edition_of(m, mode: str, hd: bool = False, audiophile: bool = True) -> str:
+    """TagMender's edition for this release ("2004 Remaster", "1994 MFSL", "Vinyl Rip", "HD"), ""
+    for none."""
+    return ted.edition(edition_tags(m, hd, audiophile), mode) if mode in ted.EDITIONS and mode != 'off' else ''
 
 
-def rip_edition(m, facts: dict) -> str:
+def audiophile_of(m, audiophile: bool = True) -> str:
+    """ED-9: the audiophile organization of the proven pressing ("MFSL"), "" for none - set as
+    %_audiophile% for the naming script's edition lines (TagMender's naming.tagscript)."""
+    t = edition_tags(m, audiophile=audiophile)
+    return ted.audiophile_mark(t) if ted.edition_parts(t)[0] else ''
+
+
+def rip_edition(m, facts: dict, audiophile: bool = True) -> str:
     """TagMender's VIN-12 / VIN-13 (with ED-2, VIN-3 and VIN-11): a vinyl rip's Album tag names the
     rip as its folder does - "1977 Vinyl Rip PBTHAL SRM-1-1184 ripped 2012" - always, whatever the
     edition option; the pressing not proven yours (discogs_pressing=unproven), or a release that is
@@ -159,7 +173,7 @@ def rip_edition(m, facts: dict) -> str:
     if facts.get('mark') != tmarks.VINYL:
         return ''
     rip = facts.get('rip') or {}
-    t = edition_tags(m)
+    t = edition_tags(m, audiophile=audiophile)
     t['~rip_vinyl'] = ['1']
     if _get(m, 'discogs_pressing')[:1] == ['unproven']:
         t['~edition_unproven'] = ['1']
@@ -344,7 +358,18 @@ def apply_to(m, path: str, p: dict, facts: dict, previous_edition: str = '',
             _put(m, 'grouping', list(wanted), changed)
         elif not wanted and current:              # (the copy is no longer HD / vinyl / tape)
             _put(m, 'grouping', [], changed)
-    ed = rip_edition(m, facts) or edition_of(m, p['edition'], facts.get('hd', False))
+    aud = p.get('audiophile', True)
+    ed = rip_edition(m, facts, aud) or edition_of(m, p['edition'], facts.get('hd', False), aud)
+    # ED-9: the naming script's %_audiophile% (Picard names the folder; TagMender's edition lines)
+    # (a hidden variable, never saved: not reported as a tag changed)
+    mark = audiophile_of(m, aud)
+    try:
+        if mark:
+            m['~audiophile'] = mark
+        elif _get(m, '~audiophile'):
+            m.delete('~audiophile')
+    except Exception:
+        pass
     album = ''.join(_get(m, 'album')[:1])
     if album:
         new = titled(album, ed, previous_edition)
