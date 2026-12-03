@@ -1271,7 +1271,10 @@ def process_album(api, album, metadata, release) -> None:
                     v['mb_by_barcode'] = musicbrainz_by_barcode(http, a, mb_facts, getattr(album, 'id', '') or '')
             except Exception:
                 log.debug('Discogs Enrichment: MusicBrainz proof not read', exc_info=True)
-            if v.get('status') in ('review', 'nomatch', 'linked', 'musicbrainz', 'discogs'):
+            # (a move to the MusicBrainz release your copy proves keeps the Discogs side unproven
+            # unless your disc ID proves a Discogs release: the album's pool too - Low Roar - 0)
+            if v.get('status') in ('review', 'nomatch', 'linked', 'musicbrainz', 'discogs') or (
+                    v.get('status') == 'move' and not (v.get('best') and proof_rank(v['best']) == 3)):
                 try:
                     v['shared_keys'] = shared_pressing_keys(v, http, _dm)
                 except Exception:

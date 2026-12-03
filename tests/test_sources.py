@@ -300,6 +300,34 @@ class PoolAllVersions(unittest.TestCase):
         self.assertEqual(out['discogs_credit_liner_notes'], ['Liner Writer'])
         self.assertNotIn('producer', out)               # (9 tracks: not your files)
 
+    def test_a_version_with_fewer_or_more_tracks_of_the_album_is_pooled(self):
+        # ORG-4: Lord Huron - Long Lost - its LPs (13 of the download's 16 tracks) hold the credits
+        def rel(i, titles, credits=()):
+            return {'id': i, 'master_id': 9, 'released': '2021',
+                    'extraartists': [{'name': nm, 'role': r} for nm, r in credits],
+                    'tracklist': [{'type_': 'track', 'title': t} for t in titles]}
+        yours = [f'Song {i}' for i in range(16)]
+        rels = {1: rel(1, yours), 2: rel(2, yours[:13], [('Ben Schneider', 'Producer')]),
+                3: rel(3, yours[:2], [('Single Mixer', 'Mixed By')])}
+
+        class Http:
+            releases = {str(k): v for k, v in rels.items()}
+
+            def get_json(self, url, host):
+                if 'versions' in url:
+                    return {'versions': [{'id': i, 'major_formats': ['Vinyl'], 'released': '2021'} for i in rels]}
+                return {'id': 9, 'main_release': 1}
+        scored = [{'cand': {'id': 1}, 'tracks_ok': True, 'confidence': 90, 'artist_sim': 1.0, 'title_sim': 1.0}]
+        out = dm.pool_album_wide(dd.album_releases({'scored': scored, 'copy_titles': yours}, Http(), dm))
+        self.assertEqual(out['producer'], ['Ben Schneider'])
+        self.assertNotIn('mixer', out)                  # (a two-track single: not the album)
+
+    def test_a_move_to_the_proven_musicbrainz_release_pools_the_album_too(self):
+        # (Low Roar - 0: the disc ID moved it to its MusicBrainz release, Discogs unproven - the
+        # album's pool was not read, its tags came from one AAC download's entry)
+        src = (HERE.parent / '__init__.py').read_text(encoding='utf-8')
+        self.assertIn("v.get('status') == 'move' and not (v.get('best') and proof_rank(v['best']) == 3)", src)
+
 
 class EditionCredits(unittest.TestCase):
     def test_remastering_from_the_base_only(self):

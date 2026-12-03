@@ -672,6 +672,25 @@ def pooled_track_credits(titles, releases) -> tuple[list[dict], dict]:
     return per, wide
 
 
+def pool_fits(titles, release) -> bool:
+    """ORG-4 (user, 2026-12-02: the album's tags pooled from all its releases): RELEASE, another
+    version of the album's master, is the same album as your tracks (TITLES, the base's - as many
+    as your files): as many tracks, or most of its tracks are yours and most of yours are on it,
+    by title (exact, then without bracketed remarks). A vinyl without the download's bonus tracks
+    and a deluxe edition with more are the album - their credits, studios and companies pooled
+    (Lord Huron - Long Lost: the LPs' 13 tracks of the download's 16 hold its 63 credits); a
+    single, a one-track promo or another album filed under the master are not."""
+    titles = list(titles or ())
+    tracks = audio_track_entries(release)
+    if not titles or len(tracks) == len(titles):
+        return True
+    exact = {_title_key(t) for t in titles}
+    bare = {_bare_title_key(t) for t in titles}
+    common = sum(1 for t in tracks if _title_key(t.get('title')) in exact
+                 or _bare_title_key(t.get('title')) in bare)
+    return common >= 2 and 2 * common > len(titles) and 2 * common > len(tracks)
+
+
 def merge_track_credits(own: dict | None, scoped: dict | None, album: dict | None = None) -> dict:
     """CRD-2: a track's credits (OWN, its release's: each tag with that release's album-wide names
     beside its own) with the names other releases scope to it (SCOPED): a tag SCOPED names gets the

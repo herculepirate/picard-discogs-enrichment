@@ -794,7 +794,8 @@ def album_releases(verdict: dict | None, http, dm, kind: str = '', prefer: str =
             if len(out) >= mc.POOL_LOOKUPS:
                 break
             det = _details(http, rid)
-            if det and (not n or mc.discogs_audio_tracks(det) == n):
+            # ORG-4: the same album - most tracks shared by title - not only as many tracks
+            if det and (dm.pool_fits(titles, det) if titles else (not n or mc.discogs_audio_tracks(det) == n)):
                 add(det)
     # (parse_discs of the base adds them to its tracks: the album's credits, none lost)
     dm.remember_pooled_credits(base.get('id'), per_track, dm.pool_album_wide(out))
