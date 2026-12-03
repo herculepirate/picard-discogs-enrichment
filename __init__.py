@@ -922,9 +922,16 @@ def process_album(api, album, metadata, release) -> None:
                 if k in whole:
                     fields[k] = whole[k]
         own = copy_barcode(state.get('ev'))
-        if own and own != fields.get('barcode'):
+        # BAR-16: the proven pressing's own barcode - the Discogs release your copy proves, or the
+        # MusicBrainz release it proves (Picard's) - wins: your scans can be another edition's
+        # (Martin Newell - The Greatest Living Englishman: the 12-track US CD's scans beside a rip of
+        # the 14-track UK CD your disc ID is on), a cue sheet's CATALOG the disc's own MCN (Low Roar -
+        # 0: 7482525489318, the release's barcode 748252548931)
+        proven_code = fields.get('barcode') if not state['wide'] else \
+            (metadata.get('barcode') if state.get('mb_proven') else '')
+        if own and own != fields.get('barcode') and not proven_code:
             # your copy's own barcode (decoded off your scans, or in your files' tags): a fact of
-            # your copy, written whatever pressing is proven (Yellowjackets - Timeline: unproven,
+            # your copy where no proven pressing lists one (Yellowjackets - Timeline: unproven,
             # its scans show 673203105829)
             fields['barcode'] = own
         if state.get('unproven') and not state.get('mb_proven'):

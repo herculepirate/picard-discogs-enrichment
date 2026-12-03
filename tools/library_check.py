@@ -303,6 +303,12 @@ def main(argv=None) -> int:
                     status in ('linked', 'musicbrainz', 'discogs') and mbp
                     and (status != 'discogs' or str(c.get('id')) in set(matched.get('linked') or ())))
                 print(f'          writes: {"the pressing (proven)" if writes else "album-wide only (pressing unproven)"}')
+                # BAR-16 (as the plugin's enrichment): the proven pressing's barcode wins over your copy's
+                proven_codes = sorted(c.get('barcodes') or ()) if writes and status in ('auto', 'likely', 'move') \
+                    else [x for x in [str((matched.get('mb_facts') or {}).get('barcode') or '')] if x] if mbp else []
+                own_codes = ev.get('barcodes') or []
+                written_barcode = proven_codes[0] if len(proven_codes) == 1 else 'the release\'s' if proven_codes \
+                    else own_codes[0] if len(own_codes) == 1 else 'several' if own_codes else '-'
                 if status in ('auto', 'likely'):
                     print(f'          {dd.explain(r["best"])[:200]}')
                 elif r.get('why'):
@@ -323,10 +329,12 @@ def main(argv=None) -> int:
                               f'{", ".join(gained) or "nothing"}')
             else:
                 print(f'[{"copy" if has else "-":7}] {line}')
+                own_codes = ev.get('barcodes') or []
+                written_barcode = own_codes[0] if len(own_codes) == 1 else 'several' if own_codes else '-'
             if has:
                 print('          ' + '; '.join(de.evidence_summary(ev)))
             print(f'          made from: {kind[0] or "unknown"}{" (" + kind[1] + ")" if kind[1] else ""}; '
-                  f'barcode written: {(ev.get("barcodes") or ["-"])[0] if len(ev.get("barcodes") or ()) <= 1 else "several"}')
+                  f'barcode written: {written_barcode}')
             scanned = do.scans_summary(scans, merged)
             if scanned:
                 print(f'          scans: {scanned}')

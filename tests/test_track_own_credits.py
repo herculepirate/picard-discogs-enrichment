@@ -32,3 +32,13 @@ class TrackOwnCredits(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class ProvenBarcodeWins(unittest.TestCase):
+    """BAR-16: the proven pressing's barcode wins over your copy's (scans of another edition, a cue
+    sheet's disc MCN); your copy's is written only where no proven pressing lists one."""
+
+    def test_the_enrichment_keeps_the_proven_barcode(self):
+        src = (HERE.parent / '__init__.py').read_text(encoding='utf-8')
+        self.assertIn("proven_code = fields.get('barcode') if not state['wide'] else", src)
+        self.assertIn("if own and own != fields.get('barcode') and not proven_code:", src)
