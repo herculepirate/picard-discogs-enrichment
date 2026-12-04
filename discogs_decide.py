@@ -1125,7 +1125,7 @@ def _decide(album: dict, http, dm, *, mb_release_id: str = '', mb_discids=(), li
     if status == 'auto':
         out['status'] = 'review'
         out['why'].insert(0, 'TagMender found the album, but nothing of your copy proves the '
-                             'pressing' if not proven else
+                             'pressing' if not proven else _shared_code_why(album, proven) or
                              'more than one pressing carries what your copy shows')
     link = next((x for x in scored if str(x['cand'].get('id')) in linked), None)
     if first == 'discogs':
@@ -1241,6 +1241,25 @@ def _number_on_others(out: dict, album: dict, http, dm):
         if others and (any(str(r.get('id')) not in compared for r in others) or total > len(rows)):
             return code, rows
     return None
+
+
+def _shared_code_why(album: dict, proven: list) -> str:
+    """Why your copy's catalogue number proves no pressing, when every pressing compared that
+    carries it is a candidate: "catalogue number ACTLP 1 is on 7 pressings of this album
+    (Denmark, India, Sweden, UK): it proves none of them" - as _number_on_others says it of
+    pressings found beyond those compared. "" when they share no number of yours."""
+    if len(proven) < 2:
+        return ''
+    mine = {mc.norm_code(c) for c in album.get('catnos') or ()}
+    common = set(mine)
+    for x in proven:
+        common &= set((x.get('cand') or {}).get('catnos') or ())
+    if not common:
+        return ''
+    code = next((c for c in album.get('catno_search') or () if mc.norm_code(c) in common), sorted(common)[0])
+    countries = sorted({str((x.get('cand') or {}).get('country') or '?') for x in proven})
+    return (f'catalogue number {code} is on {len(proven)} pressings of this album ({", ".join(countries)}): '
+            f'it proves none of them')
 
 
 def decide(album: dict, http, dm, *, mb_release_id: str = '', mb_discids=(), linked=(),
