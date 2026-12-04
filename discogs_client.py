@@ -33,7 +33,7 @@ from picard.webservice import WSRequest
 
 DISCOGS_HOST = 'api.discogs.com'
 MUSICBRAINZ_HOST = 'musicbrainz.org'
-USER_AGENT = 'PicardDiscogsEnrichment/0.17.24 +https://github.com/herculepirate/picard-discogs-enrichment'
+USER_AGENT = 'PicardDiscogsEnrichment/0.17.25 +https://github.com/herculepirate/picard-discogs-enrichment'
 
 
 # Process-wide response cache. Tagging a box set, re-running a lookup, or

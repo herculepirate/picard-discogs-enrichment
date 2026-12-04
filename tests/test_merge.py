@@ -35,5 +35,23 @@ class MythologyMerge(unittest.TestCase):
         self.assertEqual(fields['catalognumber'], ['IOMCD 191', 'IOMACD 2099'])
 
 
+class SameArtistOtherCapitals(unittest.TestCase):
+    """NAM-16 (user, 2026-12-04: "what about moe. vs Moe. vs moe"): Discogs' "Moe." for
+    MusicBrainz's "moe." is the same artist in Discogs' capitals: the spelling there stays."""
+
+    def test_the_artists_spelling_stays_in_every_mode(self):
+        for mode in (dm.MODE_COMBINE, dm.MODE_OVERRIDE, dm.MODE_FILL_GAPS):
+            for field in ('albumartist', 'artist', 'artists', 'albumartists'):
+                self.assertIsNone(dm.resolve_field_value(['moe.'], 'Moe.', mode, field=field), (mode, field))
+
+    def test_another_name_a_title_or_discogs_only_as_before(self):
+        self.assertEqual(dm.resolve_field_value(['moe.'], 'Phish', dm.MODE_OVERRIDE, field='albumartist'), ['Phish'])
+        self.assertEqual(dm.resolve_field_value(['Death in Vain'], 'Death In Vain', dm.MODE_OVERRIDE, field='title'),
+                         ['Death In Vain'])
+        self.assertEqual(dm.resolve_field_value(['moe.'], 'Moe.', dm.MODE_DISCOGS_ONLY, field='albumartist'),
+                         ['Moe.'])
+        self.assertEqual(dm.resolve_field_value([], 'Moe.', dm.MODE_COMBINE, field='albumartist'), ['Moe.'])
+
+
 if __name__ == '__main__':
     unittest.main()

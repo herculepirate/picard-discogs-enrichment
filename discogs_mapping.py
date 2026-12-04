@@ -2080,6 +2080,10 @@ MERGE_MODES = (MODE_MB_ONLY, MODE_FILL_GAPS, MODE_OVERRIDE, MODE_COMBINE,
                MODE_DISCOGS_ONLY)
 
 
+_ARTIST_NAME_FIELDS = frozenset(('artist', 'albumartist', 'artists', 'albumartists', 'artistsort',
+                                 'albumartistsort'))
+
+
 def resolve_field_value(
     existing: str | list[str] | None,
     new_value: str | list[str],
@@ -2103,6 +2107,16 @@ def resolve_field_value(
     """
     if mode == MODE_MB_ONLY:
         return None
+
+    # NAM-16: an artist's name in other capitals is the same name - Discogs capitalises by its
+    # style guide ("Moe."), MusicBrainz keeps the artist's own styling ("moe."): the spelling
+    # there stays, whichever database is preferred (Discogs only aside), so one artist is spelt
+    # - and filed - one way across the library. Titles follow the merge mode as before.
+    if mode != MODE_DISCOGS_ONLY and field in _ARTIST_NAME_FIELDS and existing:
+        old_vals = [v for v in (existing if isinstance(existing, list) else [existing]) if v]
+        new_vals = [v for v in (new_value if isinstance(new_value, list) else [new_value]) if v]
+        if old_vals and [fold_for_compare(v) for v in old_vals] == [fold_for_compare(v) for v in new_vals]:
+            return None
 
     # A single-valued field must never be combined into a multi-value tag.
     if mode == MODE_DISCOGS_ONLY:
