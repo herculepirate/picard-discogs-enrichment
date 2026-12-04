@@ -126,7 +126,7 @@ def _get(m, key) -> list[str]:
 
 
 def edition_tags(m, hd: bool = False, audiophile: bool = True) -> dict:
-    """The tags naming.edition reads, from one metadata object (and the copy's HD, ED-5). ED-9: the
+    """The tags naming.edition reads, from one metadata object (and the copy's HD, ED-5). ED-10: the
     label, catalogue number and Discogs series name an audiophile organization's pressing - never
     with the option off, nor for a pressing not proven yours (discogs_pressing=unproven)."""
     t = {}
@@ -157,7 +157,7 @@ def edition_of(m, mode: str, hd: bool = False, audiophile: bool = True) -> str:
 
 
 def audiophile_of(m, audiophile: bool = True) -> str:
-    """ED-9: the audiophile organization of the proven pressing ("MFSL"), "" for none - set as
+    """ED-10: the audiophile organization of the proven pressing ("MFSL"), "" for none - set as
     %_audiophile% for the naming script's edition lines (TagMender's naming.tagscript)."""
     t = edition_tags(m, audiophile=audiophile)
     return ted.audiophile_mark(t) if ted.edition_parts(t)[0] else ''
@@ -360,7 +360,7 @@ def apply_to(m, path: str, p: dict, facts: dict, previous_edition: str = '',
             _put(m, 'grouping', [], changed)
     aud = p.get('audiophile', True)
     ed = rip_edition(m, facts, aud) or edition_of(m, p['edition'], facts.get('hd', False), aud)
-    # ED-9: the naming script's %_audiophile% (Picard names the folder; TagMender's edition lines)
+    # ED-10: the naming script's %_audiophile% (Picard names the folder; TagMender's edition lines)
     # (a hidden variable, never saved: not reported as a tag changed)
     mark = audiophile_of(m, aud)
     try:

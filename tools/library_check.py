@@ -321,6 +321,8 @@ def main(argv=None) -> int:
                     print(f'          album-wide from: {(ap_ or {}).get("cand", {}).get("id", "NONE - no Discogs data")}'
                           + (f'; shared pressing tags {shared}' if shared and str(ap_["cand"].get("id")) in sid else ''))
                     rels = dd.album_releases(r, http, dm, ck[0]) if ap_ else []
+                    if r.get('album_label') and 'label' not in shared:
+                        print(f'          label (every release of the album): {r["album_label"]}')
                     if len(rels) > 1:
                         one, pooled = rels[0], dm.pool_album_wide(rels, r.get('album_master'))
                         gained = sorted(k for k in pooled if pooled[k] != one.get(k))

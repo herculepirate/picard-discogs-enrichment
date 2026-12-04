@@ -1,4 +1,4 @@
-"""ED-9 in the plugin: an audiophile organization's proven pressing is named after it in the
+"""ED-10 in the plugin: an audiophile organization's proven pressing is named after it in the
 Album tag's edition and ALBUMVERSION ("1994 MFSL"), and %_audiophile% is set for the file naming
 script; the option "Name audiophile pressings" (ed_audiophile) turns it off."""
 import os

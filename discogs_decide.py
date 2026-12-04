@@ -722,6 +722,19 @@ def musicbrainz_original(http, mb_release_id: str, kind: str, n_files: int) -> d
     return mc.original_mb_release(http, mb_release_id, kind, n_files)
 
 
+def album_label(http, master) -> str:
+    """LBL-3: the label every release of the album has (each version of its Discogs master on one
+    label) - the album's, written though the pressing is unproven; TagMender's one_album_label.
+    "" when the versions name several, or cannot be read."""
+    if not master:
+        return ''
+    try:
+        data = http.get_json(f'https://api.discogs.com/masters/{master}/versions?per_page=100', 'discogs') or {}
+    except Exception:
+        return ''
+    return mc.one_album_label(data)
+
+
 def album_releases(verdict: dict | None, http, dm, kind: str = '', prefer: str = '') -> list:
     """The album-wide fields of the Discogs releases of the album an unproven album is filled
     from, for pool_album_wide: its original release in what your copy was made from first
@@ -743,6 +756,7 @@ def album_releases(verdict: dict | None, http, dm, kind: str = '', prefer: str =
         verdict['album_master'] = http.get_json(f'https://api.discogs.com/masters/{master}', 'discogs') or {}
     except Exception:
         verdict['album_master'] = {}
+    verdict['album_label'] = album_label(http, master)
     base = _details(http, prefer) if prefer else None
     tied = [str(x) for x in (verdict or {}).get('shared_ids') or ()]
     if tied and str(first.get('id')) in tied:

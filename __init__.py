@@ -921,6 +921,11 @@ def process_album(api, album, metadata, release) -> None:
             for k in state.get('shared') or ():
                 if k in whole:
                     fields[k] = whole[k]
+            if state.get('album_label') and not fields.get('label'):
+                # LBL-3: every release of the album is on this label: the album's, not one pressing's
+                fields['label'] = [state['album_label']] if isinstance(whole.get('label'), list) \
+                    else state['album_label']
+                plugin_log.decision(op, f'Label: {state["album_label"]} (every release of the album has it)')
         own = copy_barcode(state.get('ev'))
         # BAR-16: the proven pressing's own barcode - the Discogs release your copy proves, or the
         # MusicBrainz release it proves (Picard's) - wins: your scans can be another edition's
@@ -1487,6 +1492,7 @@ def process_album(api, album, metadata, release) -> None:
         state['unproven'] = True
         state['pool'] = verdict.get('album_releases') or []
         state['album_master'] = verdict.get('album_master') or {}
+        state['album_label'] = verdict.get('album_label') or ''
         state['shared'] = list(verdict.get('shared_keys') or ()) \
             if str(rid) in (verdict.get('shared_ids') or ()) else []
         if state['shared']:
