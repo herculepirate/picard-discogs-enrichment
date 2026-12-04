@@ -21,9 +21,11 @@ from urllib.parse import quote
 
 try:
     from . import tm_match_core as mc
+    from . import tm_readers as tr
     from . import tm_web as tw
 except ImportError:  # run outside Picard (tests)
     import tm_match_core as mc
+    import tm_readers as tr
     import tm_web as tw
 
 VGMDB = 'https://vgmdb.info'
@@ -221,4 +223,6 @@ def release_album(release: dict | None, artist: str, title: str) -> dict:
                            'audio': {}})
     return {'artist': artist, 'title': title, 'tracks': tracks, 'discs': max([1] + [t['disc'] for t in tracks]),
             'tracktotal': len(tracks), 'barcodes': set(), 'catno_search': [], 'catnos': set(),
-            'track_artists': [], 'tag_urls': [], 'folder': '', 'artist_folder': '', 'year': None}
+            'track_artists': [], 'tag_urls': [], 'folder': '', 'artist_folder': '', 'year': None,
+            # VAR-3: the performers most tracks credit under a composer's album artist ("Moondog")
+            'lead_track_artist': tr._lead_track_artist(artist, [t['artist'] for t in tracks])}
