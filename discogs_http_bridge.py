@@ -145,39 +145,90 @@ class PicardHttp:
             priority=False, important=False, headers={'User-Agent': USER_AGENT}))
 
 
+# SPD-1 (plugin 0.17.30): albums looked up side by side - an album reading its scans (30-50 s
+# of OCR) held every album behind it, a batch of 30 waiting minutes for its Discogs tags. Every
+# request still goes through Picard's web service, which spaces each site's requests for all
+# of them together, so the sites' rates are as before; albums of one folder still go in turn
+# (submit's KEY: the second may take the first's choice)
+THREADS = {'discogs': 3}
+
+
 class Worker:
-    """One thread for the plugin's look-ups, albums in turn: one album's requests at a time
-    keep Discogs' rate steady, and Picard's own thread pool (file loading) is never blocked
-    by a look-up waiting on the network."""
+    """Threads for the plugin's look-ups (THREADS, one by default): Picard's own thread pool
+    (file loading) is never blocked by a look-up waiting on the network."""
 
     _instances: dict[str, 'Worker'] = {}
 
-    def __init__(self, name: str = 'discogs') -> None:
+    def __init__(self, name: str = 'discogs', threads: int = 1) -> None:
         self._jobs: queue.Queue = queue.Queue()
-        self._thread = threading.Thread(target=self._run, name=f'discogs-enrichment-{name}', daemon=True)
-        self._thread.start()
+        self._turns = threading.Lock()
+        self._queued: dict[str, list] = {}       # (each key's jobs not yet finished, in order)
+        self._waiting: dict[object, tuple] = {}   # (a key's later jobs set aside till their turn)
+        self._threads = [threading.Thread(target=self._run, name=f'discogs-enrichment-{name}-{i}', daemon=True)
+                         for i in range(max(1, threads))]
+        for t in self._threads:
+            t.start()
+
+    @property
+    def _thread(self) -> threading.Thread:
+        return self._threads[0]
 
     @classmethod
     def shared(cls, name: str = 'discogs') -> 'Worker':
         """The worker of that name: "discogs" (folder, scans, Discogs), "web" (web sources: never
         held up behind a long scan reading)."""
         w = cls._instances.get(name)
-        if w is None or not w._thread.is_alive():
-            w = cls._instances[name] = cls(name)
+        if w is None or not all(t.is_alive() for t in w._threads):
+            w = cls._instances[name] = cls(name, THREADS.get(name, 1))
         return w
 
-    def submit(self, job: Callable[[], Any], then: Callable[..., None]) -> None:
-        """Run JOB on the worker; then THEN(result=...) or THEN(error=...) on the main thread."""
-        self._jobs.put((job, then))
+    def submit(self, job: Callable[[], Any], then: Callable[..., None], key: str = '') -> None:
+        """Run JOB on the worker; then THEN(result=...) or THEN(error=...) on the main thread.
+        Jobs of one KEY (an album's folder) run one at a time, in the order submitted."""
+        ticket = object()
+        if key:
+            with self._turns:
+                self._queued.setdefault(key, []).append(ticket)
+        self._jobs.put((job, then, key, ticket))
 
     def pending(self) -> int:
         return self._jobs.qsize()
 
+    def _take(self, item) -> bool:
+        """Whether ITEM may run now: the first of its key's jobs. A later one is set aside
+        (its thread free for other folders' albums) and queued again when its turn comes."""
+        _job, _then, key, ticket = item
+        if not key:
+            return True
+        with self._turns:
+            if self._queued[key][0] is ticket:
+                return True
+            self._waiting[ticket] = item
+            return False
+
+    def _finished(self, key: str, ticket) -> None:
+        if not key:
+            return
+        with self._turns:
+            self._queued[key].pop(0)
+            if self._queued[key]:
+                nxt = self._waiting.pop(self._queued[key][0], None)
+                if nxt is not None:
+                    self._jobs.put(nxt)
+            else:
+                del self._queued[key]
+
     def _run(self) -> None:
         while True:
-            job, then = self._jobs.get()
+            item = self._jobs.get()
+            if not self._take(item):
+                continue
+            job, then, key, ticket = item
             try:
-                result = job()
+                try:
+                    result = job()
+                finally:
+                    self._finished(key, ticket)
             except Exception as exc:
                 log.error('Discogs Enrichment: look-up failed', exc_info=True)
                 to_main(then, error=exc)

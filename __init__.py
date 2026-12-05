@@ -1670,7 +1670,12 @@ def process_album(api, album, metadata, release) -> None:
             _done(**kwargs)
         finally:
             busy.done()
-    Worker.shared().submit(_job, _done_then_idle)
+    # (albums side by side, those of one folder in turn: discogs_http_bridge.THREADS)
+    try:
+        folder_key = os.path.commonpath([os.path.dirname(p) for p in paths]) if paths else ''
+    except ValueError:
+        folder_key = ''
+    Worker.shared().submit(_job, _done_then_idle, key=folder_key)
 
 
 

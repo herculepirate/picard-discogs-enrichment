@@ -101,6 +101,54 @@ class AlbumAnswersKept(unittest.TestCase):
         self.assertEqual(len(sent), 1)
 
 
+class AlbumsSideBySide(unittest.TestCase):
+    """Worker (plugin 0.17.30): albums looked up side by side - one reading its scans no longer
+    holds those behind it - those of one folder still in turn, in the order submitted."""
+
+    def run_jobs(self, specs, threads=3):
+        bridge = _bridge()
+        w = bridge.Worker('test', threads)
+        log, done, lock = [], threading.Event(), threading.Lock()
+        left = [len(specs)]
+
+        def job_of(name, secs):
+            def job():
+                with lock:
+                    log.append(('start', name))
+                threading.Event().wait(secs)
+                with lock:
+                    log.append(('end', name))
+                return name
+            return job
+
+        def then(result=None, error=None):
+            with lock:
+                left[0] -= 1
+                if not left[0]:
+                    done.set()
+        for name, key, secs in specs:
+            w.submit(job_of(name, secs), then, key=key)
+        self.assertTrue(done.wait(10), 'the jobs did not finish')
+        return log
+
+    def test_a_slow_album_holds_no_other_folder(self):
+        log = self.run_jobs([('scans', '/a', 0.5), ('quick1', '/b', 0.01), ('quick2', '/c', 0.01)])
+        self.assertLess(log.index(('end', 'quick2')), log.index(('end', 'scans')))
+
+    def test_one_folders_albums_in_turn_and_in_order(self):
+        log = self.run_jobs([('first', '/a', 0.2), ('second', '/a', 0.01), ('third', '/a', 0.01),
+                             ('other', '/b', 0.01)])
+        mine = [e for e in log if e[1] in ('first', 'second', 'third')]
+        self.assertEqual(mine, [('start', 'first'), ('end', 'first'), ('start', 'second'), ('end', 'second'),
+                                ('start', 'third'), ('end', 'third')])
+        self.assertLess(log.index(('end', 'other')), log.index(('end', 'first')))
+
+    def test_one_thread_by_default(self):
+        bridge = _bridge()
+        self.assertEqual(bridge.THREADS.get('discogs'), 3)
+        self.assertEqual(len(bridge.Worker('web')._threads), 1)
+
+
 class FilesReadOnce(unittest.TestCase):
     """copy_kind and read_copy within tr.reading(): each file read once, the same answers."""
 
