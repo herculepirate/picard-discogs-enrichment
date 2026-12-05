@@ -96,6 +96,7 @@ from .discogs_evidence import (album_location, contradicts_release, copy_evidenc
                                mb_release_discids, read_copy, search_terms, with_matched_names)
 from .discogs_decide import album_pick, album_releases, musicbrainz_original, musicbrainz_proven, musicbrainz_by_barcode, decide, shared_pressing_keys, match_detail, musicbrainz_release_of, proof_rank, release_row, settled_without_scans
 from .discogs_decide import explain as explain_verdict
+from .discogs_lone import drop_lone_recording
 from .discogs_http_bridge import PicardHttp, Worker
 from .discogs_ocr import merge_scans, scans_summary
 from .discogs_webenrich import (CoverArtProviderWeb, WebTagClusterAction, drop_web_fills,
@@ -3798,6 +3799,9 @@ def enable(api) -> None:
     # Closes the race between the asynchronous Discogs reply and Picard
     # linking files to tracks; see apply_to_late_file().
     api.register_file_post_addition_to_track_processor(apply_to_late_file)
+    # REC-10: a TagMender file with a recording ID and no release ID is clustered with its album,
+    # never filed as a standalone recording (discogs_lone)
+    api.register_file_post_load_processor(drop_lone_recording)
     api.register_file_post_save_processor(save_lrc)
     api.register_options_page(DiscogsOptionsPage)
 
