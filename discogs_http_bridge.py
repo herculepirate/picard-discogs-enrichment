@@ -145,12 +145,11 @@ class PicardHttp:
             priority=False, important=False, headers={'User-Agent': USER_AGENT}))
 
 
-# SPD-1 (plugin 0.17.30): albums looked up side by side - an album reading its scans (30-50 s
-# of OCR) held every album behind it, a batch of 30 waiting minutes for its Discogs tags. Every
-# request still goes through Picard's web service, which spaces each site's requests for all
-# of them together, so the sites' rates are as before; albums of one folder still go in turn
-# (submit's KEY: the second may take the first's choice)
-THREADS = {'discogs': 3}
+# One thread each (0.17.31: 0.17.30's three side by side made Picard slower - three OCR helpers
+# at once, each with its own tesseract pool, the plugin's MusicBrainz requests ahead of Picard's
+# own album loads, more threads against Picard's for the interpreter lock). Jobs of one KEY
+# (submit) still go in turn, in order, should a worker be given more threads.
+THREADS: dict[str, int] = {}
 
 
 class Worker:

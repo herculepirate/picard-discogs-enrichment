@@ -145,7 +145,7 @@ class AlbumsSideBySide(unittest.TestCase):
 
     def test_one_thread_by_default(self):
         bridge = _bridge()
-        self.assertEqual(bridge.THREADS.get('discogs'), 3)
+        self.assertEqual(bridge.THREADS.get('discogs', 1), 1)       # (0.17.31: one album at a time)
         self.assertEqual(len(bridge.Worker('web')._threads), 1)
 
 
