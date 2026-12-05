@@ -408,11 +408,11 @@ class PressingMarks(unittest.TestCase):
         import discogs_copy as dc
         t = {}
         dc.mark_pressing([(t, None)], True)
-        self.assertEqual(t['tagmender'], 'Partial')
-        self.assertTrue(t['tagmender_reason'].startswith('ambiguous_release: '))
+        self.assertEqual(t['TAGMENDER'], 'Partial')            # (as TagMender spells it: tagio)
+        self.assertTrue(t['TAGMENDER_REASON'].startswith('ambiguous_release: '))
         dc.mark_pressing([(t, None)], False)
-        self.assertEqual(t['tagmender'], 'Resolved')
-        self.assertNotIn('tagmender_reason', t)
+        self.assertEqual(t['TAGMENDER'], 'Resolved')
+        self.assertNotIn('TAGMENDER_REASON', t)
         other = {'tagmender': 'Resolved'}
         dc.mark_pressing([(other, None)], False)                # (TagMender's own mark left alone)
         self.assertEqual(other, {'tagmender': 'Resolved'})

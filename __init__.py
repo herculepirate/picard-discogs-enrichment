@@ -106,7 +106,7 @@ from .discogs_albumartist import apply_to_late_file as _aa_late_file
 from .discogs_albumartist import settle as settle_album_artist
 from .discogs_latin import english_names, is_name_tag
 from .discogs_copy import refresh as refresh_copy, refresh_late as _copy_late, write_lrc
-from .discogs_copy import _folder as _album_folder_of, mark_pressing
+from .discogs_copy import _folder as _album_folder_of, mark_pressing, settle_mark
 from .discogs_kind import copy_kind, kind_against
 from . import discogs_activity as activity
 from . import discogs_busy_ui as busy_ui
@@ -558,6 +558,42 @@ def _earliest_original(targets, fields: dict, metadata) -> None:
             pass
 
 
+# The album's last pressing verdict (unproven or not), for TagMender's mark on a file that joins its
+# track later (apply_to_late_file): held as _APPLIED_BY_ALBUM is, weakly and bounded.
+_MARK_BY_ALBUM: dict = {}
+
+
+def _mark_album(album, targets, unproven: bool) -> None:
+    try:                                      # (files Picard could not place on the release: not its)
+        unplaced = {id(f.metadata) for f in album.unmatched_files.iterfiles()}
+    except Exception:
+        unplaced = set()
+    mark_pressing([t for t in targets if id(t[0]) not in unplaced], unproven, _file_originals(album))
+    if len(_MARK_BY_ALBUM) >= _APPLIED_LIMIT:
+        _MARK_BY_ALBUM.clear()
+    try:
+        _MARK_BY_ALBUM[id(album)] = (weakref.ref(album), unproven)
+    except TypeError:
+        pass
+
+
+def _mark_late_file(track, file) -> None:
+    """A file joining its track after the album's verdict: TagMender's mark as the album's files
+    got it (a Partial in the file itself becomes Resolved once the pressing is proven)."""
+    album = getattr(track, 'album', None)
+    entry = _MARK_BY_ALBUM.get(id(album)) if album is not None else None
+    metadata = getattr(file, 'metadata', None)
+    if not entry or entry[0]() is not album or metadata is None:
+        return
+    mark_pressing([(metadata, None)], entry[1], {id(metadata): getattr(file, 'orig_metadata', None)})
+
+
+def settle_mark_before_save(api, file) -> None:
+    """Before Picard saves a file: TagMender's mark under the one name the file keeps it by
+    (discogs_copy.settle_mark)."""
+    settle_mark(file)
+
+
 def _forget_applied(album) -> None:
     _APPLIED_BY_ALBUM.pop(id(album), None)
 
@@ -576,6 +612,10 @@ def apply_to_late_file(api, track, file) -> None:
             _copy_late(track, _album_metadata_targets, _refresh_album_ui)
         except Exception:
             log.debug('Discogs Enrichment: copy marks for a late file failed', exc_info=True)
+        try:
+            _mark_late_file(track, file)
+        except Exception:
+            log.debug('Discogs Enrichment: TagMender mark for a late file failed', exc_info=True)
 
 
 def save_lrc(api, file) -> None:
@@ -633,6 +673,22 @@ def _apply_discogs_to_late_file(api, track, file) -> None:
         _clear_non_discogs_tags(metadata, dict.fromkeys(set(fields) | set(per_track)), 'late-file')
     _settle_artist_credits(metadata, names_before, set(fields) | set(per_track), 'late-file')
     log.debug('Discogs Enrichment: applied cached Discogs data to a late-arriving file')
+
+
+def _file_originals(album) -> dict:
+    """{id(file's metadata): its metadata as loaded} for the album's files: matching a file to its
+    track replaces its metadata with the track's, so TagMender's mark in the file (TAGMENDER) is
+    found only here (discogs_copy.mark_pressing)."""
+    out = {}
+    try:
+        files = list(album.iterfiles())
+    except Exception:
+        return out
+    for f in files:
+        m, orig = getattr(f, 'metadata', None), getattr(f, 'orig_metadata', None)
+        if m is not None and orig is not None:
+            out[id(m)] = orig
+    return out
 
 
 def _album_metadata_targets(album, album_metadata):
@@ -804,6 +860,7 @@ def process_album(api, album, metadata, release) -> None:
     _configure_log()
     _log_settings_snapshot()
     op = plugin_log.new_operation('album')
+    _MARK_BY_ALBUM.pop(id(album), None)      # (a new look-up: the last verdict no longer holds)
     plugin_log.event(op, f'MusicBrainz matched: {metadata.get("albumartist") or metadata.get("artist")} '
                          f'\u2014 {metadata.get("album")} '
                          f'[date={metadata.get("date")} barcode={metadata.get("barcode")} '
@@ -1012,7 +1069,7 @@ def process_album(api, album, metadata, release) -> None:
 
             if state['mb_foreign']:
                 _drop_mb_pressing(album, metadata, op, set(fields), state['kind'])
-            mark_pressing(targets, bool(state.get('unproven')) and not state.get('mb_proven'))
+            _mark_album(album, targets, bool(state.get('unproven')) and not state.get('mb_proven'))
             if state.get('unproven') and not state.get('mb_proven'):
                 _earliest_original(targets, fields, metadata)
             changed = {k: (before.get(k), list(metadata.getall(k)))
@@ -1476,9 +1533,9 @@ def process_album(api, album, metadata, release) -> None:
         pick = album_pick(verdict)
         if pick is None:
             plugin_log.decision(op, 'no Discogs release of the album fits your files: no Discogs data')
-            if not mb_proven:
-                mark_pressing(_album_metadata_targets(album, metadata), True)
-                _refresh_album_ui(album)
+            # (the MusicBrainz release Picard matched, proven by your copy, settles the pressing too)
+            _mark_album(album, _album_metadata_targets(album, metadata), not mb_proven)
+            _refresh_album_ui(album)
             return
         rid = pick['cand'].get('id')
         base = verdict.get('album_base')
@@ -3803,6 +3860,8 @@ def enable(api) -> None:
     # never filed as a standalone recording (discogs_lone)
     api.register_file_post_load_processor(drop_lone_recording)
     api.register_file_post_save_processor(save_lrc)
+    # one TAGMENDER per file, never two that disagree (discogs_copy.settle_mark)
+    api.register_file_pre_save_processor(settle_mark_before_save)
     api.register_options_page(DiscogsOptionsPage)
 
     api.register_album_action(DiscogsSearchAction)

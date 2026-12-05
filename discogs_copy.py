@@ -63,21 +63,123 @@ HD_FILES = 3
 TAGMENDER_PARTIAL_REASON = 'ambiguous_release: album known, pressing not established (Discogs Enrichment)'
 
 
-def mark_pressing(targets, unproven: bool) -> None:
+MARK_KEYS = ('tagmender', 'tagmender_reason')
+
+
+def _spellings(m, key) -> list[str]:
+    """The names KEY has in M: TagMender's (TAGMENDER) and Picard's lower case - an MP3's TXXX
+    keeps the case it was written in (both in one file after an earlier plugin), other formats
+    load as lower case. Looked up, never scanned."""
+    if m is None:
+        return []
+    try:
+        return [n for n in (key.upper(), key) if n in m]
+    except Exception:
+        return []
+
+
+def _unset(m, name) -> None:
+    if hasattr(m, 'unset'):
+        m.unset(name)
+    else:
+        m.pop(name, None)
+
+
+def _delete(m, name) -> None:
+    if hasattr(m, 'delete'):
+        m.delete(name)
+    else:
+        m.pop(name, None)
+
+
+_REASON_CODES = re.compile(r'\s*([a-z_]+(?:,[a-z_]+)*):')
+# the doubts the plugin's proof of the pressing settles: TagMender's reason codes (reasons.CODES)
+PRESSING_DOUBTS = frozenset({'ambiguous_release'})
+
+
+def _pressing_doubt_only(m) -> bool:
+    """M (metadata) carries a Partial mark whose every reason is a doubt about the pressing - the
+    plugin's own, TagMender's unproven or guessed pressing - not another problem TagMender found
+    (incomplete_album, conflicting_sources, disc_not_proven ...): those stay Partial."""
+    if not any('Partial' in _get(m, n) for n in _spellings(m, 'tagmender')):
+        return False
+    reasons = [r for n in _spellings(m, 'tagmender_reason') for r in _get(m, n)]
+    if not reasons:
+        return False
+    for reason in reasons:
+        found = _REASON_CODES.match(reason)
+        if not found or not set(found.group(1).split(',')) <= PRESSING_DOUBTS:
+            return False
+    return True
+
+
+def mark_pressing(targets, unproven: bool, originals=None) -> None:
     """TAGMENDER=Partial with its reason on TARGETS ((metadata, index) pairs) while the pressing is
-    unproven; once proven, an earlier Partial mark becomes Resolved (its reason goes). Written as
-    such, never merged."""
+    unproven. Once proven, each target whose Partial mark doubts only the pressing - its own, in
+    its metadata, or in ORIGINALS (id of a file's metadata -> its metadata as loaded, all a file
+    has left when Picard clears existing tags) - becomes Resolved, its reason gone; any other mark
+    is left as it is. Written as TagMender names it; settle_mark gives a file the one name its
+    format keeps before saving."""
     for target, _index in targets:
         try:
             if unproven:
-                target['tagmender'] = 'Partial'
-                target['tagmender_reason'] = TAGMENDER_PARTIAL_REASON
-            elif _get(target, 'tagmender')[:1] == ['Partial']:
-                target['tagmender'] = 'Resolved'
-                if 'tagmender_reason' in target:
-                    del target['tagmender_reason']
+                marks = {'tagmender': 'Partial', 'tagmender_reason': TAGMENDER_PARTIAL_REASON}
+            else:
+                orig = (originals or {}).get(id(target))
+                own = _spellings(target, 'tagmender')
+                if not _pressing_doubt_only(target if own else orig):
+                    continue
+                marks = {'tagmender': 'Resolved', 'tagmender_reason': None}
+            for key, value in marks.items():
+                if value is None:
+                    for name in _spellings(target, key) or [key.upper()]:
+                        _delete(target, name)
+                    continue
+                for name in _spellings(target, key):
+                    if name != key.upper():
+                        _unset(target, name)
+                target[key.upper()] = value
         except Exception:
             pass
+
+
+def _is_id3(file) -> bool:
+    return any(c.__name__ == 'ID3File' for c in type(file).__mro__)
+
+
+def settle_mark(file) -> None:
+    """Just before Picard saves FILE: TagMender's mark under the one name the file keeps it by.
+    Picard merges a file's own tags with its track's, so one metadata can hold TAGMENDER (the
+    plugin's, or an MP3's TXXX) beside tagmender (Picard's name for a FLAC/MP4/APE one, or an
+    earlier plugin's MP3 frame); saved as they are, an MP3 gets two frames that disagree and a
+    FLAC one key with two values. The plugin's TAGMENDER wins. An MP3 keeps it as TagMender
+    writes it (TXXX:TAGMENDER, any other spelling's frame removed, as TagMender's tagio removes
+    it); another format under the name the file has for it, and no queued deletion of another
+    spelling (Picard deletes after writing, case-blind there) takes it away. Never raises."""
+    try:
+        m, orig = file.metadata, getattr(file, 'orig_metadata', None)
+        id3 = _is_id3(file)
+        for key in MARK_KEYS:
+            names = [n for n in _spellings(m, key) if _get(m, n)]
+            if not names:
+                continue
+            value = m.getall(names[0]) if hasattr(m, 'getall') else m[names[0]]
+            on_disk = _spellings(orig, key)
+            keep = key.upper() if id3 or not on_disk else on_disk[0]
+            for name in (key, key.upper()):
+                if name != keep:
+                    _unset(m, name)
+            deleted = getattr(m, 'deleted_tags', None)
+            if deleted is not None:
+                deleted.discard(key)
+                deleted.discard(key.upper())
+            m[keep] = value
+            if id3:
+                for name in on_disk:
+                    if name != keep:
+                        _delete(m, name)
+    except Exception:
+        pass
 
 
 def prefs(settings) -> dict:
