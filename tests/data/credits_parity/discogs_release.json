@@ -1,0 +1,58 @@
+{
+  "id": 9999001,
+  "title": "Parity Album",
+  "artists": [{"name": "The Players", "anv": "", "join": "", "id": 501}],
+  "labels": [{"name": "Parity Records", "catno": "PAR 1", "id": 601}],
+  "country": "UK",
+  "released": "1999-05-01",
+  "genres": ["Rock"],
+  "styles": ["Art Rock"],
+  "formats": [{"name": "CD", "qty": "1", "descriptions": ["Album"]}],
+  "identifiers": [
+    {"type": "Barcode", "value": "5 012345 678900"},
+    {"type": "Matrix / Runout", "value": "PAR 1 01 % IFPI L123", "description": "Variant 1"},
+    {"type": "Rights Society", "value": "PRS"}
+  ],
+  "companies": [
+    {"name": "Parity Music Ltd.", "entity_type_name": "Phonographic Copyright (p)", "id": 701},
+    {"name": "Parity Holdings", "entity_type_name": "Copyright (c)", "id": 702},
+    {"name": "Song Publishing Co.", "entity_type_name": "Published By", "id": 703},
+    {"name": "Studio Two", "entity_type_name": "Recorded At", "id": 704},
+    {"name": "Master Room", "entity_type_name": "Mastered At", "id": 705},
+    {"name": "Disc Plant", "entity_type_name": "Pressed By", "id": 706}
+  ],
+  "extraartists": [
+    {"name": "Pat Producer", "anv": "", "role": "Producer", "tracks": "", "id": 801},
+    {"name": "Max Master", "anv": "", "role": "Mastered By", "tracks": "", "id": 802},
+    {"name": "Lin Notes", "anv": "", "role": "Liner Notes", "tracks": "", "id": 803},
+    {"name": "Dee Signer", "anv": "", "role": "Design By", "tracks": "", "id": 804},
+    {"name": "Phil Photo", "anv": "", "role": "Photography By", "tracks": "", "id": 805},
+    {"name": "Other Photo", "anv": "", "role": "Photography", "tracks": "", "id": 806},
+    {"name": "Bea Bass", "anv": "", "role": "Bass Guitar", "tracks": "", "id": 807},
+    {"name": "Val Vocal", "anv": "", "role": "Lead Vocals, Backing Vocals", "tracks": "", "id": 808},
+    {"name": "Kay Boards", "anv": "", "role": "Keyboards [Rhodes]", "tracks": "", "id": 809},
+    {"name": "Cam Poser", "anv": "", "role": "Written-By", "tracks": "1, 2", "id": 810},
+    {"name": "Libby Retto", "anv": "", "role": "Libretto By", "tracks": "2", "id": 811},
+    {"name": "Parity Choir", "anv": "", "role": "Choir", "tracks": "2", "id": 812},
+    {"name": "Chris Master", "anv": "", "role": "Chorus Master", "tracks": "2", "id": 813},
+    {"name": "Connie Ductor", "anv": "", "role": "Conductor", "tracks": "2", "id": 814},
+    {"name": "Parity Symphony Orchestra", "anv": "", "role": "Orchestra", "tracks": "2", "id": 815},
+    {"name": "Remy Xer", "anv": "", "role": "Remix", "tracks": "2", "id": 816},
+    {"name": "Desi DJ", "anv": "", "role": "DJ Mix", "tracks": "", "id": 817}
+  ],
+  "tracklist": [
+    {"position": "1", "type_": "track", "title": "Song One", "duration": "3:20",
+     "extraartists": [
+       {"name": "Mick Mixer", "anv": "", "role": "Mixed By", "tracks": "", "id": 820},
+       {"name": "Rae Recorder", "anv": "", "role": "Recorded By", "tracks": "", "id": 821},
+       {"name": "Prue Grammer", "anv": "", "role": "Programmed By", "tracks": "", "id": 822},
+       {"name": "Don Drums", "anv": "", "role": "Drums", "tracks": "", "id": 823}
+     ]},
+    {"position": "2", "type_": "track", "title": "Song Two", "duration": "5:00",
+     "extraartists": [
+       {"name": "Arne Ranger", "anv": "", "role": "Arranged By", "tracks": "", "id": 830},
+       {"name": "Lyle Wright", "anv": "", "role": "Lyrics By", "tracks": "", "id": 831},
+       {"name": "Tess Sax", "anv": "", "role": "Tenor Sax", "tracks": "", "id": 832}
+     ]}
+  ]
+}

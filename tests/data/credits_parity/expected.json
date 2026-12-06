@@ -1,0 +1,340 @@
+{
+ "musicbrainz": [
+  {
+   "producer": [
+    "Pat Producer",
+    "Cora Producer"
+   ],
+   "engineer": [
+    "Max Master",
+    "Rae Recorder"
+   ],
+   "credit:liner notes": [
+    "Lin Notes"
+   ],
+   "credit:design": [
+    "Dee Signer"
+   ],
+   "credit:photography": [
+    "Phil Photo"
+   ],
+   "credit:art direction": [
+    "Art Director"
+   ],
+   "credit:phonographic copyright": [
+    "Parity Music Ltd."
+   ],
+   "credit:copyright": [
+    "Parity Holdings"
+   ],
+   "credit:mastered at": [
+    "Master Room"
+   ],
+   "performer:bass guitar": [
+    "Bea Bass"
+   ],
+   "performer:lead vocals": [
+    "Val Vocal"
+   ],
+   "performer:guest drums (drum set)": [
+    "Don Drums"
+   ],
+   "credit:recording date": [
+    "1998-11-02/1998-11-20"
+   ],
+   "mixer": [
+    "Mick Mixer"
+   ],
+   "performer:programming": [
+    "Prue Grammer"
+   ],
+   "credit:recorded at": [
+    "Studio Two"
+   ],
+   "credit:mixed at": [
+    "Mix Hall"
+   ],
+   "musicbrainz_workid": [
+    "w0000000-0000-4000-8000-000000000001"
+   ],
+   "work": [
+    "Suite: I. Song One"
+   ],
+   "composer": [
+    "Cam Poser"
+   ],
+   "composersort": [
+    "Poser, Cam"
+   ],
+   "musicbrainz_composerid": [
+    "a0000000-0000-4000-8000-000000000020"
+   ],
+   "lyricist": [
+    "Lyle Wright"
+   ],
+   "publisher": [
+    "Song Publishing Co."
+   ],
+   "movement": [
+    "Song One"
+   ],
+   "movementnumber": [
+    "1"
+   ],
+   "movementtotal": [
+    "2"
+   ],
+   "iswc": [
+    "T-123.456.789-0"
+   ],
+   "isrc": [
+    "GBAAA9900001"
+   ]
+  },
+  {
+   "producer": [
+    "Pat Producer",
+    "Cora Producer"
+   ],
+   "engineer": [
+    "Max Master"
+   ],
+   "credit:liner notes": [
+    "Lin Notes"
+   ],
+   "credit:design": [
+    "Dee Signer"
+   ],
+   "credit:photography": [
+    "Phil Photo"
+   ],
+   "credit:art direction": [
+    "Art Director"
+   ],
+   "credit:phonographic copyright": [
+    "Parity Music Ltd."
+   ],
+   "credit:copyright": [
+    "Parity Holdings"
+   ],
+   "credit:mastered at": [
+    "Master Room"
+   ],
+   "performer:orchestra": [
+    "Parity Symphony Orchestra"
+   ],
+   "conductor": [
+    "Connie Ductor"
+   ],
+   "performer:chorus master": [
+    "Chris Master"
+   ],
+   "performer:choir vocals": [
+    "Parity Choir"
+   ],
+   "remixer": [
+    "Remy Xer"
+   ],
+   "credit:recorded in": [
+    "London"
+   ],
+   "credit:recording date": [
+    "1999-01-10"
+   ],
+   "musicbrainz_workid": [
+    "w0000000-0000-4000-8000-000000000002"
+   ],
+   "work": [
+    "Suite: II. Song Two"
+   ],
+   "composer": [
+    "Cam Poser"
+   ],
+   "composersort": [
+    "Poser, Cam"
+   ],
+   "musicbrainz_composerid": [
+    "a0000000-0000-4000-8000-000000000020"
+   ],
+   "arranger": [
+    "Arne Ranger"
+   ],
+   "publisher": [
+    "Pub Lisher"
+   ],
+   "writer": [
+    "Wren Iter"
+   ],
+   "iswc": [
+    "T-123.456.790-7"
+   ],
+   "isrc": [
+    "GBAAA9900002",
+    "GBAAA9900003"
+   ]
+  }
+ ],
+ "discogs": [
+  {
+   "barcode": [
+    "5012345678900"
+   ],
+   "producer": [
+    "Pat Producer"
+   ],
+   "engineer": [
+    "Max Master",
+    "Rae Recorder"
+   ],
+   "discogs_credit_liner_notes": [
+    "Lin Notes"
+   ],
+   "discogs_credit_design": [
+    "Dee Signer"
+   ],
+   "discogs_credit_photography": [
+    "Phil Photo",
+    "Other Photo"
+   ],
+   "performer:bass guitar": [
+    "Bea Bass"
+   ],
+   "performer:lead vocals": [
+    "Val Vocal"
+   ],
+   "performer:background vocals": [
+    "Val Vocal"
+   ],
+   "performer:keyboard": [
+    "Kay Boards"
+   ],
+   "djmixer": [
+    "Desi DJ"
+   ],
+   "discogs_company_phonographic_copyright": [
+    "Parity Music Ltd."
+   ],
+   "discogs_company_copyright": [
+    "Parity Holdings"
+   ],
+   "discogs_company_published_by": [
+    "Song Publishing Co."
+   ],
+   "discogs_company_recorded_at": [
+    "Studio Two"
+   ],
+   "discogs_company_mastered_at": [
+    "Master Room"
+   ],
+   "discogs_company_pressed_by": [
+    "Disc Plant"
+   ],
+   "discogs_identifier_matrix_runout": [
+    "PAR 1 01 % IFPI L123 (Variant 1)"
+   ],
+   "discogs_identifier_rights_society": [
+    "PRS"
+   ],
+   "writer": [
+    "Cam Poser"
+   ],
+   "mixer": [
+    "Mick Mixer"
+   ],
+   "performer:programming": [
+    "Prue Grammer"
+   ],
+   "performer:drums": [
+    "Don Drums"
+   ]
+  },
+  {
+   "barcode": [
+    "5012345678900"
+   ],
+   "producer": [
+    "Pat Producer"
+   ],
+   "engineer": [
+    "Max Master"
+   ],
+   "discogs_credit_liner_notes": [
+    "Lin Notes"
+   ],
+   "discogs_credit_design": [
+    "Dee Signer"
+   ],
+   "discogs_credit_photography": [
+    "Phil Photo",
+    "Other Photo"
+   ],
+   "performer:bass guitar": [
+    "Bea Bass"
+   ],
+   "performer:lead vocals": [
+    "Val Vocal"
+   ],
+   "performer:background vocals": [
+    "Val Vocal"
+   ],
+   "performer:keyboard": [
+    "Kay Boards"
+   ],
+   "djmixer": [
+    "Desi DJ"
+   ],
+   "discogs_company_phonographic_copyright": [
+    "Parity Music Ltd."
+   ],
+   "discogs_company_copyright": [
+    "Parity Holdings"
+   ],
+   "discogs_company_published_by": [
+    "Song Publishing Co."
+   ],
+   "discogs_company_recorded_at": [
+    "Studio Two"
+   ],
+   "discogs_company_mastered_at": [
+    "Master Room"
+   ],
+   "discogs_company_pressed_by": [
+    "Disc Plant"
+   ],
+   "discogs_identifier_matrix_runout": [
+    "PAR 1 01 % IFPI L123 (Variant 1)"
+   ],
+   "discogs_identifier_rights_society": [
+    "PRS"
+   ],
+   "writer": [
+    "Cam Poser"
+   ],
+   "lyricist": [
+    "Libby Retto",
+    "Lyle Wright"
+   ],
+   "performer:choir vocals": [
+    "Parity Choir"
+   ],
+   "performer:chorus master": [
+    "Chris Master"
+   ],
+   "conductor": [
+    "Connie Ductor"
+   ],
+   "performer:orchestra": [
+    "Parity Symphony Orchestra"
+   ],
+   "remixer": [
+    "Remy Xer"
+   ],
+   "arranger": [
+    "Arne Ranger"
+   ],
+   "performer:tenor saxophone": [
+    "Tess Sax"
+   ]
+  }
+ ]
+}

@@ -42,6 +42,29 @@ every track's length fits your files. See [Web sources](#web-sources).
 **Four tag sources**, each exact about what it overwrites. See
 [Tag sources](#tag-sources).
 
+**Every credit, as TagMender writes it.** Picard writes the MusicBrainz
+credits of its own role table and leaves the rest out. The plugin adds them,
+from the relationships Picard already fetched (no request of its own), with
+TagMender's own table (`tm_credits_map.py`), so both write the same tags:
+recording and mastering engineers (`ENGINEER`), programming
+(`PERFORMER:programming`), a work's publisher (`PUBLISHER`), its ISWC
+(`ISWC`, which Picard keeps hidden), its movement, and `CREDIT:<role>` for a
+role without a Picard name: liner notes, design, illustration, photography,
+art direction, graphic design, artwork, booklet editor, editor, translator,
+(C) `CREDIT:copyright`, (P) `CREDIT:phonographic copyright`, where it was
+recorded, mixed or mastered (`CREDIT:recorded at` ... where Picard's answer
+holds place relationships) and `CREDIT:recording date`. Discogs credits are
+named alike: "Photography" and "Photography By" are one tag
+(`discogs_credit_photography`), "Libretto By" is `LYRICIST`, and an
+instrument is named as MusicBrainz names it ("Backing Vocals" is
+`PERFORMER:background vocals`, "Choir" `PERFORMER:choir vocals`,
+"Keyboards" `PERFORMER:keyboard`), so a player both databases credit is one
+tag. Turn on Picard's **Options > Metadata > Use track relationships** (off
+in Picard by default) and **Use release relationships**: without them the
+tracks' performers, composers, works and ISWCs (or the album's credits) are
+not there to write - the plugin says so in Picard's log and on its options
+page.
+
 **Box sets.** Maps the discs Picard has onto the discs Discogs lists, with a
 confidence score per pairing and manual override.
 
@@ -732,7 +755,7 @@ Pure logic lives in `discogs_mapping.py`, `discogs_evidence.py` and
 `discogs_decide.py` with no Qt
 or Picard imports, so it can be tested directly (`python3 tests/test_*.py`).
 
-`tm_match_core.py`, `tm_readers.py`, `tm_ocr.py`, `tm_web.py`, `tm_album_artist.py`, `tm_album_artist_deps.py`, `tm_editions.py`, `tm_marks.py`, `tm_vinylrip.py` and `tm_ocr_order.json` are
+`tm_match_core.py`, `tm_readers.py`, `tm_ocr.py`, `tm_web.py`, `tm_album_artist.py`, `tm_album_artist_deps.py`, `tm_editions.py`, `tm_marks.py`, `tm_vinylrip.py`, `tm_credits_map.py` and `tm_ocr_order.json` are
 **generated** from a
 [TagMender](https://github.com/herculepirate/tagmender) checkout by
 `tools/vendor_tagmender.py`: its pressing scorer verbatim, and the folder
@@ -764,6 +787,9 @@ tm_web.py                generated from TagMender: web sources (web_tag)
 tm_album_artist*.py      generated from TagMender: album_artist.py, as it is
 tm_editions.py           generated from TagMender: naming.edition (ED-1..7)
 tm_marks.py, tm_vinylrip.py  generated from TagMender: marks.py, vinylrip.py
+tm_credits_map.py        generated from TagMender: credits_map.py, the credit role tables
+                         (`tools/vendor_tagmender.py --only tm_credits_map.py`)
+discogs_mb_credits.py    the MusicBrainz credits Picard leaves out, added (tm_credits_map)
 discogs_web.py           pure logic — web sources, VGMdb, LRCLIB, the proof
 discogs_webenrich.py     web sources in Picard: fills, lyrics, cover art, cluster action
 discogs_albumartist.py   the album artist as TagMender files it (tm_album_artist.py)
