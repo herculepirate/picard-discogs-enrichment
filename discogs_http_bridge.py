@@ -15,6 +15,7 @@ from __future__ import annotations
 import copy
 import queue
 import threading
+import time
 from typing import Any, Callable
 
 from PyQt6.QtCore import QUrl
@@ -24,6 +25,7 @@ from picard.webservice import WSRequest
 
 from .discogs_client import _RESPONSE_CACHE, DISCOGS_HOST, USER_AGENT
 from .discogs_runtime import log
+from .discogs_logging import plugin_log
 
 # Discogs requests one automatic look-up may make (searches and release details); Picard
 # sends them one a second, which is Discogs' limit of 60 a minute.
@@ -53,6 +55,31 @@ class PicardHttp:
         # sent again - each would wait its turn at one a second. (Discogs' are kept by the
         # client's own cache.) Only answers (404 too) are kept: a request that failed is asked again.
         self.answers: dict[tuple[str, str], Any] = {}
+        # the album's operation id in the troubleshooting log, and the time waited for each
+        # site: {host: [seconds, asked, from cache]} (the album's timing line)
+        self.op = ''
+        self.waited: dict[str, list] = {}
+
+    def _count(self, host: str, seconds: float, cached: bool) -> None:
+        w = self.waited.setdefault(host, [0.0, 0, 0])
+        w[0] += seconds
+        w[1] += 1
+        w[2] += 1 if cached else 0
+
+    def _fetched(self, host: str, url: str, seconds: float | None, error=None) -> None:
+        """One log line per MusicBrainz (or CUETools) request: what, how long, kept or sent."""
+        self._count(host, seconds or 0.0, seconds is None)
+        try:
+            source = {'mb': 'MusicBrainz', 'ctdb': 'CUETools'}.get(host, host)
+            where = url.split('://', 1)[-1]
+            where = where[where.find('/'):] if '/' in where else where
+            if seconds is None:
+                plugin_log.request(self.op or 'lookup', source, where, cached=True)
+            else:
+                plugin_log.response(self.op or 'lookup', source, ok=not error, seconds=seconds,
+                                    detail=where + (f' - HTTP {self.last_status or "?"}' if error else ''))
+        except Exception:
+            pass
 
     def _wait(self, start: Callable[[Callable], None]) -> tuple[Any, Any]:
         """Run START(done) on the main thread; block until done(document, reply, error)."""
@@ -89,7 +116,9 @@ class PicardHttp:
         """A MusicBrainz (or other non-Discogs) answer: the document, None for "no such thing"
         (404), and OSError when the site could not be asked - which TagMender's album-artist
         code reads as "unknown" (the credit is kept) rather than "no members"."""
+        started = time.monotonic()
         document, error = self._wait(lambda done: self._send(url, 'json', done))
+        self._fetched('mb', url, time.monotonic() - started, error)
         if not error and isinstance(document, dict):
             return document
         if getattr(self, 'last_status', 0) == 404:
@@ -101,12 +130,15 @@ class PicardHttp:
             return None                               # (no token: Discogs is not asked)
         if host == 'discogs':
             path = url.split(DISCOGS_HOST, 1)[1] if DISCOGS_HOST in url else url
-            if path not in _RESPONSE_CACHE:
+            cached = path in _RESPONSE_CACHE
+            if not cached:
                 if self.used >= self.budget:
                     self.spent = True
                     return None
                 self.used += 1
+            started = time.monotonic()
             document, error = self._wait(lambda done: self.client._get(path, done))
+            self._count('discogs', time.monotonic() - started, cached)
             if error and (self.last_status in (0, 429) or self.last_status >= 500):
                 self.unavailable.add('discogs')       # (busy, down, no answer - never a 404 or a refused token)
             if error or not isinstance(document, dict):
@@ -115,8 +147,11 @@ class PicardHttp:
                 self.releases[str(document['id'])] = document
             return document
         if ('json', url) in self.answers:
+            self._fetched(host, url, None)
             return copy.deepcopy(self.answers[('json', url)])
+        started = time.monotonic()
         document, error = self._wait(lambda done: self._send(url, 'json', done))
+        self._fetched(host, url, time.monotonic() - started, error)
         if error and self.last_status != 404:
             self.unavailable.add(host)
         if not error and isinstance(document, dict):
@@ -128,8 +163,11 @@ class PicardHttp:
 
     def get_text(self, url: str, host: str) -> str:
         if ('text', url) in self.answers:
+            self._fetched(host, url, None)
             return self.answers[('text', url)]
+        started = time.monotonic()
         document, error = self._wait(lambda done: self._send(url, None, done))
+        self._fetched(host, url, time.monotonic() - started, error)
         if error or document is None:
             if error and self.last_status == 404:
                 self.answers[('text', url)] = ''

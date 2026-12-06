@@ -26,6 +26,7 @@ from mutagen.wave import WAVE  # noqa: E402
 
 import discogs_cache as dc  # noqa: E402
 import discogs_evidence as de  # noqa: E402
+import discogs_activity as da  # noqa: E402
 import discogs_kind as dk  # noqa: E402
 import discogs_ocr as do  # noqa: E402
 import library_check as lc  # noqa: E402
@@ -43,7 +44,9 @@ def _bridge():
         'speedpkg': types.ModuleType('speedpkg'),
         'speedpkg.discogs_client': types.ModuleType('speedpkg.discogs_client'),
         'speedpkg.discogs_runtime': types.ModuleType('speedpkg.discogs_runtime'),
+        'speedpkg.discogs_logging': types.ModuleType('speedpkg.discogs_logging'),
     }
+    stubs['speedpkg.discogs_logging'].plugin_log = mock.Mock()
     stubs['PyQt6.QtCore'].QUrl = str
     stubs['picard.util.thread'].to_main = lambda f, *a, **k: f(*a, **k)
     stubs['picard.webservice'].WSRequest = dict
@@ -237,7 +240,7 @@ class DeepReadingOnlyWithoutCodes(unittest.TestCase):
     def test_the_plugin_asks_before_reading_harder(self):
         src = (ROOT / '__init__.py').read_text()
         gate = src.index('deep_reading_wanted(scans, merged)')
-        self.assertLess(gate, src.index("busy.stage('reading your scans again, harder (OCR)')"))
+        self.assertLess(gate, src.index("_stage('reading your scans again, harder (OCR)')"))
         self.assertLess(gate, src.index('deep=True'))
 
 
@@ -505,10 +508,73 @@ class FolderReadOncePerAlbum(unittest.TestCase):
 
     def test_the_evidence_job_reads_through_it(self):
         src = (ROOT / '__init__.py').read_text()
-        job = src[src.index('def _job_reading():'):src.index('def _apply(release_id, why')]
+        job = src[src.index('def _job_reading(times):'):src.index('def _apply(release_id, why')]
         self.assertNotIn('read_copy(', job)
         self.assertNotIn('copy_kind(paths', job)
         self.assertEqual(job.count('once.read()'), 3)
+
+
+class RequestsAndStagesLogged(unittest.TestCase):
+    """One log line per MusicBrainz request (what, how long, sent or kept) and one timing line
+    per album (folder, ocr, discogs, musicbrainz, decide, total)."""
+
+    def test_one_line_per_musicbrainz_request(self):
+        bridge = _bridge()
+        h = bridge.PicardHttp(None, None)
+        h.op = 'album#0001'
+        answers = [({'id': 'x'}, 200), (None, 503)]
+
+        def wait(start):
+            doc, status = answers.pop(0)
+            h.last_status = status
+            return doc, (None if status == 200 else 'error')
+        h._wait = wait
+        url = 'https://musicbrainz.org/ws/2/release/x?inc=labels&fmt=json'
+        h.get_json(url, 'mb')
+        h.get_json(url, 'mb')                                   # (the album's answer: kept)
+        h.get_json('https://musicbrainz.org/ws/2/release/y?fmt=json', 'mb')
+        log = bridge.plugin_log
+        self.assertEqual(log.response.call_count, 2)
+        sent = log.response.call_args_list[0]
+        self.assertEqual(sent.args[:2], ('album#0001', 'MusicBrainz'))
+        self.assertTrue(sent.kwargs['ok'])
+        self.assertIsInstance(sent.kwargs['seconds'], float)
+        self.assertEqual(sent.kwargs['detail'], '/ws/2/release/x?inc=labels&fmt=json')
+        self.assertFalse(log.response.call_args_list[1].kwargs['ok'])
+        self.assertIn('HTTP 503', log.response.call_args_list[1].kwargs['detail'])
+        log.request.assert_called_once_with('album#0001', 'MusicBrainz', '/ws/2/release/x?inc=labels&fmt=json',
+                                            cached=True)
+        self.assertEqual(h.waited['mb'][1:], [3, 1])
+
+    def test_discogs_time_counted_cached_or_sent(self):
+        bridge = _bridge()
+        bridge._RESPONSE_CACHE['/releases/1'] = {'id': 1}
+        h = bridge.PicardHttp(types.SimpleNamespace(_get=None), None)
+        h._wait = lambda start: ({'id': 1}, None)
+        h.get_json('https://api.discogs.com/releases/1', 'discogs')
+        h.get_json('https://api.discogs.com/releases/2', 'discogs')
+        self.assertEqual(h.waited['discogs'][1:], [2, 1])
+        self.assertEqual(h.used, 1)
+
+    def test_the_timing_line(self):
+        now = [100.0]
+        t = da.StageTimes(clock=lambda: now[0])
+        for name, secs in (('reading your folder', 2), ('reading your scans (OCR)', 60),
+                           ('choosing the pressing', 20), ('reading your scans again, harder (OCR)', 30),
+                           ('choosing the pressing', 5)):
+            t.stage(name)
+            now[0] += secs
+        line = t.summary({'discogs': [9.0, 8, 6], 'mb': [4.0, 5, 2]}, queued=3.0)
+        self.assertEqual(line, 'total 117.0 s: folder 2.0 s, ocr 90.0 s, discogs 9.0 s (8 asked, 6 from cache), '
+                               'musicbrainz 4.0 s (5 asked, 2 from cache), decide 12.0 s '
+                               '(and 3.0 s waiting its turn behind other albums)')
+
+    def test_every_stage_of_the_job_is_timed(self):
+        src = (ROOT / '__init__.py').read_text()
+        job = src[src.index('def _job_reading(times):'):src.index('def _apply(release_id, why')]
+        self.assertNotIn('busy.stage(', job.replace('            busy.stage(name)', ''))
+        for name in da.STAGE_GROUPS:
+            self.assertIn(f"_stage('{name}')", job)
 
 
 class _Handler(http.server.BaseHTTPRequestHandler):

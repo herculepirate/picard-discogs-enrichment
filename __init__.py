@@ -28,6 +28,7 @@ version — those relied on plugin3-only UI registration hooks.
 
 import os
 import re
+import time
 import weakref
 
 from PyQt6 import QtCore, QtWidgets
@@ -1311,19 +1312,33 @@ def process_album(api, album, metadata, release) -> None:
     embedded = _embedded_art(album) if want_ocr else []
     max_images = int(settings.get('ocr_max_images') or 15)
 
+    submitted: dict = {}                    # (when the job was queued: its timing line)
+
     def _job():
         """On the plugin's worker thread: read the folder, and your scans and documents (the
         OCR helper, on your system's Python); when your copy says anything of its pressing,
         decide as TagMender does (discogs_decide), its requests sent through Picard. Each audio
         file is read once while it runs (TagMender's tagio.reading: a file changed meanwhile is
         read again)."""
+        times = activity.StageTimes()
+        queued = times.started - submitted['at'] if 'at' in submitted else None
         with _reading_once():
-            return _job_reading()
+            job = _job_reading(times)
+        if isinstance(job, dict) and job.get('loc'):
+            try:
+                job['timing'] = times.summary(getattr(times, 'waited', None), queued)
+            except Exception:
+                log.debug('Discogs Enrichment: timing not summed up', exc_info=True)
+        return job
 
-    def _job_reading():
+    def _job_reading(times):
+        def _stage(name):
+            busy.stage(name)
+            times.stage(name)
+
         if you_chose(album) is not None:
             return {'yours': True}          # (your scans not read for nothing: _done logs it)
-        busy.stage('reading your folder')
+        _stage('reading your folder')
         loc = album_location(paths)
         if loc is None:
             return {'loc': None}
@@ -1335,6 +1350,8 @@ def process_album(api, album, metadata, release) -> None:
         scans = None
         extra = _save_embedded_art(loc['album_dir'], embedded)
         http = PicardHttp(client, webservice)
+        http.op = op
+        times.waited = http.waited
 
         def _decide(a, m):
             v = decide(a, http, _dm, mb_release_id=getattr(album, 'id', '') or '',
@@ -1386,7 +1403,7 @@ def process_album(api, album, metadata, release) -> None:
         # (scans of the physical copy are always read first: what they show decides)
         scanned_copy = want_ocr and (bool(quick_ev.get('physical')) or has_scans(loc['album_dir']))
         if has_copy_evidence(quick_ev) and not scanned_copy:
-            busy.stage('choosing the pressing')
+            _stage('choosing the pressing')
             verdict = _decide(quick, quick_merged)
             if settled_without_scans(verdict):
                 job.update(merged=quick_merged, ev=quick_ev, http=http, verdict=verdict, fast=True)
@@ -1396,7 +1413,7 @@ def process_album(api, album, metadata, release) -> None:
         if want_ocr:
             job['ocr'] = probe = OCR.probe()
             if probe.get('ok'):
-                busy.stage('reading your scans (OCR)')
+                _stage('reading your scans (OCR)')
                 scans = OCR.read(loc['album_dir'], max_images=max_images,
                                  have_barcode=bool(album_d.get('barcodes')), extra=extra)
                 if not scans.get('ok'):
@@ -1407,7 +1424,7 @@ def process_album(api, album, metadata, release) -> None:
         if not has_copy_evidence(ev) and first != 'discogs':
             return job                  # (Discogs first: Discogs ranks it by your copy all the same)
         job['http'] = http
-        busy.stage('choosing the pressing')
+        _stage('choosing the pressing')
         verdict = job['verdict'] = _decide(album_d, merged)
         # undecided: the scans (and cover art) read again, harder, and decided again (Discogs'
         # answers are cached, so deciding again costs few requests)
@@ -1417,7 +1434,7 @@ def process_album(api, album, metadata, release) -> None:
             if not wanted:
                 job['deep_skipped'] = why_not
                 return job
-            busy.stage('reading your scans again, harder (OCR)')
+            _stage('reading your scans again, harder (OCR)')
             deep = OCR.read(loc['album_dir'], max_images=max_images,
                             have_barcode=bool(album_d.get('barcodes')), deep=True, extra=extra)
             job['deep'] = deep
@@ -1426,6 +1443,7 @@ def process_album(api, album, metadata, release) -> None:
                 with_matched_names(again, matched_artist, matched_title)
                 merged2 = merge_scans(again, loc['album_dir'], deep)
                 http.budget += DEEP_EXTRA_REQUESTS
+                _stage('choosing the pressing')
                 verdict2 = _decide(again, merged2)
                 job['deep_status'] = verdict2.get('status')
                 if verdict2.get('status') not in ('review', 'nomatch'):
@@ -1587,6 +1605,8 @@ def process_album(api, album, metadata, release) -> None:
                                         + (f', {v["why"][0]}' if v.get('why') else '') + ')' if v else '')
                                      + ': nothing written - load the folder again to tag it')
                 return
+            if result and result.get('timing'):
+                plugin_log.event(op, 'timing: ' + result['timing'])
             if _yours_now():
                 return
             if error is not None:
@@ -1758,6 +1778,7 @@ def process_album(api, album, metadata, release) -> None:
         folder_key = os.path.commonpath([os.path.dirname(p) for p in paths]) if paths else ''
     except ValueError:
         folder_key = ''
+    submitted['at'] = time.monotonic()
     Worker.shared().submit(_job, _done_then_idle, key=folder_key)
 
 

@@ -228,3 +228,65 @@ def summary() -> tuple[int, int, str]:
             waiting_n += 1
             lines.append(f'{name}: waiting for you to choose the pressing')
     return busy, waiting_n, '\n'.join(lines)
+
+
+# the evidence job's stages (busy.stage names) and what the timing line calls them
+STAGE_GROUPS = {
+    'reading your folder': 'folder',
+    'reading your scans (OCR)': 'ocr',
+    'reading your scans again, harder (OCR)': 'ocr',
+    'choosing the pressing': 'choosing',
+}
+
+
+class StageTimes:
+    """How long one album's evidence job spent in each stage (busy.stage names), for one log
+    line when it is done. stage() starts the next (closing the one before), finish() the last."""
+
+    def __init__(self, clock=time.monotonic) -> None:
+        self._clock = clock
+        self.started = clock()
+        self.seconds: dict[str, float] = {}
+        self._current: str | None = None
+        self._since = self.started
+        self.total: float | None = None
+
+    def stage(self, name: str) -> None:
+        now = self._clock()
+        if self._current is not None:
+            self.seconds[self._current] = self.seconds.get(self._current, 0.0) + now - self._since
+        self._current, self._since = name, now
+
+    def finish(self) -> 'StageTimes':
+        if self.total is None:
+            self.stage('')
+            self._current = None
+            self.seconds.pop('', None)
+            self.total = self._clock() - self.started
+        return self
+
+    def summary(self, waited: dict | None = None, queued: float | None = None) -> str:
+        """"total 83.2 s: folder 1.2 s, ocr 61.0 s, discogs 9.3 s (8 asked, 6 from cache),
+        musicbrainz 4.1 s (5 asked, 2 from cache), decide 7.6 s". WAITED: PicardHttp.waited -
+        {host: [seconds, asked, from cache]}; the requests are waited for while choosing, so
+        "decide" is choosing's time less theirs."""
+        self.finish()
+        groups: dict[str, float] = {}
+        for name, secs in self.seconds.items():
+            g = STAGE_GROUPS.get(name, name)
+            groups[g] = groups.get(g, 0.0) + secs
+        waited = waited or {}
+        choosing = groups.pop('choosing', 0.0)
+        on_requests = sum(float(w[0]) for w in waited.values())
+        bits = [f'{g} {groups.pop(g):.1f} s' for g in ('folder', 'ocr') if g in groups]
+        names = {'discogs': 'discogs', 'mb': 'musicbrainz', 'ctdb': 'cuetools'}
+        for host in ('discogs', 'mb', 'ctdb'):
+            if host in waited or host != 'ctdb':
+                secs, asked, cached = (list(waited.get(host) or (0.0, 0, 0)) + [0, 0, 0])[:3]
+                bits.append(f'{names[host]} {float(secs):.1f} s ({asked} asked, {cached} from cache)')
+        bits.append(f'decide {max(0.0, choosing - on_requests):.1f} s')
+        bits += [f'{g} {s:.1f} s' for g, s in groups.items()]
+        line = f'total {self.total:.1f} s: ' + ', '.join(bits)
+        if queued is not None:
+            line += f' (and {queued:.1f} s waiting its turn behind other albums)'
+        return line

@@ -96,13 +96,17 @@ class DiscogsClient:
         path = ('/ws/2/url?resource=' + quote(resource, safe='')
                 + '&inc=release-rels&fmt=json')
         url = QUrl(f'https://{MUSICBRAINZ_HOST}{path}')
+        clock = timed().__enter__()
 
         def _on_response(document, reply, error):
+            clock.__exit__()
             if error or not isinstance(document, dict):
                 # A 404 here is normal and expected: it just means nobody has
                 # linked this Discogs release to MusicBrainz.
                 log.debug('Discogs Enrichment: no MusicBrainz URL entry for Discogs '
                           'release %s', discogs_release_id)
+                plugin_log.response(op, 'MusicBrainz', ok=True, seconds=clock.seconds,
+                                    detail='no URL entry for this Discogs release')
                 handler(None)
                 return
             for relation in document.get('relations') or []:
@@ -110,11 +114,11 @@ class DiscogsClient:
                     continue
                 release = relation.get('release') or {}
                 if release.get('id'):
-                    plugin_log.response(op, 'MusicBrainz', ok=True,
+                    plugin_log.response(op, 'MusicBrainz', ok=True, seconds=clock.seconds,
                                         detail=f"linked release {release['id']}")
                     handler(release['id'])
                     return
-            plugin_log.response(op, 'MusicBrainz', ok=True,
+            plugin_log.response(op, 'MusicBrainz', ok=True, seconds=clock.seconds,
                                 detail='no release linked to this Discogs release')
             handler(None)
 
@@ -639,15 +643,21 @@ class DiscogsClient:
     def find_musicbrainz_artist(self, discogs_artist_id, handler) -> None:
         """Which MusicBrainz artist links to this Discogs artist page? handler(dict|None).
         Exact (MusicBrainz's own URL relationship), cached, and costs no Discogs requests."""
-        if discogs_artist_id in _ARTIST_MBID_CACHE:
-            found = _ARTIST_MBID_CACHE[discogs_artist_id]
-            QTimer.singleShot(0, lambda: handler(found))
-            return
+        op = getattr(self, 'op', None) or plugin_log.new_operation('mb-artist')
         resource = f'https://www.discogs.com/artist/{discogs_artist_id}'
         path = '/ws/2/url?resource=' + quote(resource, safe='') + '&inc=artist-rels&fmt=json'
+        if discogs_artist_id in _ARTIST_MBID_CACHE:
+            found = _ARTIST_MBID_CACHE[discogs_artist_id]
+            plugin_log.request(op, 'MusicBrainz', path, cached=True)
+            QTimer.singleShot(0, lambda: handler(found))
+            return
+        clock = timed().__enter__()
 
         def _on_response(document, reply, error):
+            clock.__exit__()
             found = None if error else artist_from_mb_url_lookup(document)
+            plugin_log.response(op, 'MusicBrainz', ok=not error, seconds=clock.seconds,
+                                detail=path + (f' - artist {found.get("mbid")}' if found else ' - no artist linked'))
             _ARTIST_MBID_CACHE[discogs_artist_id] = found
             handler(found)
 
