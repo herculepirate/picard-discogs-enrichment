@@ -98,7 +98,7 @@ from .discogs_decide import album_pick, album_releases, musicbrainz_original, mu
 from .discogs_decide import explain as explain_verdict
 from .discogs_lone import drop_lone_recording
 from .discogs_http_bridge import PicardHttp, Worker
-from .discogs_ocr import merge_scans, scans_summary
+from .discogs_ocr import deep_reading_wanted, merge_scans, scans_summary
 from .discogs_webenrich import (CoverArtProviderWeb, WebTagClusterAction, drop_web_fills,
                                 enrich_album)
 from .discogs_webenrich import apply_to_late_file as _web_late_file
@@ -1407,6 +1407,10 @@ def process_album(api, album, metadata, release) -> None:
         # answers are cached, so deciding again costs few requests)
         if verdict.get('status') in ('review', 'nomatch') and not verdict.get('ruled_out') \
                 and scans and scans.get('ok') and (scans.get('images') or extra):
+            wanted, why_not = deep_reading_wanted(scans, merged)
+            if not wanted:
+                job['deep_skipped'] = why_not
+                return job
             busy.stage('reading your scans again, harder (OCR)')
             deep = OCR.read(loc['album_dir'], max_images=max_images,
                             have_barcode=bool(album_d.get('barcodes')), deep=True, extra=extra)
@@ -1601,6 +1605,9 @@ def process_album(api, album, metadata, release) -> None:
                                         f'{", ".join(d.get("deep_barcodes") or ()) or "none"}'
                                         if d.get('ok') else f'failed: {d.get("error", "?")}')
                                      + f') \u2014 decided again: {result.get("deep_status") or "-"}')
+            if result.get('deep_skipped'):
+                plugin_log.event(op, 'undecided after the first reading; the scans are not read again, '
+                                     f'harder: {result["deep_skipped"]}')
             _warn_ocr(op, result.get('ocr'), album)
             if result.get('named_by'):
                 plugin_log.detail(op, "your files carry no artist tag: Discogs is searched by the "

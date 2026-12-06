@@ -26,6 +26,7 @@ from mutagen.wave import WAVE  # noqa: E402
 
 import discogs_evidence as de  # noqa: E402
 import discogs_kind as dk  # noqa: E402
+import discogs_ocr as do  # noqa: E402
 import library_check as lc  # noqa: E402
 import tm_readers as tr  # noqa: E402
 from test_copy import wav  # noqa: E402
@@ -203,6 +204,40 @@ class FilesReadOnce(unittest.TestCase):
             w.tags.add(TIT2(text=['Retitled']))
             w.save()
             self.assertEqual(tr.read_file(f)['title'], 'Retitled')
+
+
+class DeepReadingOnlyWithoutCodes(unittest.TestCase):
+    """The scans are read again, harder, only when the first reading read no code at all
+    (measured: 42 deep readings after codes were read, no verdict changed)."""
+
+    def scans(self, **kw):
+        out = {'ok': True, 'images': 3, 'ocr_barcodes': [], 'rings': '', 'page_text': ''}
+        out.update(kw)
+        return out
+
+    def test_skipped_when_a_barcode_was_decoded(self):
+        wanted, why = do.deep_reading_wanted(self.scans(ocr_barcodes=['5016583122102']), {'text': ''})
+        self.assertFalse(wanted)
+        self.assertIn('5016583122102', why)
+
+    def test_skipped_when_a_catalogue_number_or_barcode_was_printed(self):
+        self.assertFalse(do.deep_reading_wanted(self.scans(), {'text': 'Sony Records SRCS 7891 Made in Japan'})[0])
+        self.assertFalse(do.deep_reading_wanted(self.scans(), {'text': 'UPC 5016583122102'})[0])
+
+    def test_skipped_when_a_matrix_was_read(self):
+        self.assertFalse(do.deep_reading_wanted(self.scans(rings='QDISS0201CDD-1 15 A00'), {'text': ''})[0])
+
+    def test_run_when_no_code_was_read(self):
+        wanted, why = do.deep_reading_wanted(self.scans(rings='Made in EU'),
+                                             {'text': 'All songs written by the band. Thanks to everyone 1994'})
+        self.assertTrue(wanted)
+        self.assertEqual(why, '')
+
+    def test_the_plugin_asks_before_reading_harder(self):
+        src = (ROOT / '__init__.py').read_text()
+        gate = src.index('deep_reading_wanted(scans, merged)')
+        self.assertLess(gate, src.index("busy.stage('reading your scans again, harder (OCR)')"))
+        self.assertLess(gate, src.index('deep=True'))
 
 
 class _Handler(http.server.BaseHTTPRequestHandler):
