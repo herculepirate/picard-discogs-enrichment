@@ -471,6 +471,16 @@ class DiscogsAnswersKeptOnDisk(unittest.TestCase):
         self.assertNotIn(threading.current_thread(), ran_on)
         self.assertLessEqual(c.size()[0], 5 + 3)
 
+    def test_the_wal_is_cut_back_after_a_big_trim(self):
+        self.big_file()
+        c = self.cache(max_bytes=4 * 1024 * 1024)
+        c.put('/releases/new', {'id': 1})
+        c.maintain()
+        self.assertLessEqual(c.size()[1], 4 * 1024 * 1024)
+        wal = Path(str(self.file) + '-wal')
+        self.assertLessEqual(wal.stat().st_size if wal.exists() else 0, dc.WAL_LIMIT)
+        self.assertTrue(self.cache().get('/releases/new')[0])
+
     def test_clear_removes_the_file_at_once(self):
         import time as _t
         self.big_file()

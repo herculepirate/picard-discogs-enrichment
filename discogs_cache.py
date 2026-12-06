@@ -46,6 +46,8 @@ BUSY_MS = 50
 # rows dropped per statement by maintain() (each its own short write)
 TRIM_BATCH = 500
 SCHEMA_VERSION = 2
+# the WAL file is kept to this size once checkpointed (a big trim must not leave hundreds of MB)
+WAL_LIMIT = 16 * 1024 * 1024
 FILENAME = 'discogs-responses.sqlite'
 
 _CREDENTIAL = re.compile(r'[?&](token|key|secret|oauth[_a-z]*)=', re.I)
@@ -130,6 +132,8 @@ class ResponseCache:
                 db.execute('PRAGMA synchronous=NORMAL')
                 # (no checkpoint when a store commits - on the main thread; maintain() does it)
                 db.execute('PRAGMA wal_autocheckpoint=0')
+                # (a WAL grown by a big trim is cut back to this once it is folded in)
+                db.execute(f'PRAGMA journal_size_limit={WAL_LIMIT}')
                 if db.execute('PRAGMA user_version').fetchone()[0] != SCHEMA_VERSION:
                     db.execute('DROP TABLE IF EXISTS answers')
                     db.execute(f'PRAGMA user_version={SCHEMA_VERSION}')
@@ -307,11 +311,22 @@ class ResponseCache:
                         size -= s
                     db.executemany('DELETE FROM answers WHERE key = ?', drop)
                     count = n
-            db.execute('PRAGMA wal_checkpoint(PASSIVE)')
+            self._checkpoint(db)
         except sqlite3.Error as exc:
             self._disk_failed(exc)
         except Exception:
             pass
+
+    @staticmethod
+    def _checkpoint(db) -> None:
+        """Fold the WAL into the file and empty it: PASSIVE first (never holds a writer up),
+        then TRUNCATE (little left to do; if a reader or writer is busy it gives up after
+        BUSY_MS, and the next one does it)."""
+        for mode in ('PASSIVE', 'TRUNCATE'):
+            try:
+                db.execute(f'PRAGMA wal_checkpoint({mode})').fetchall()
+            except sqlite3.Error:
+                return
 
     def size(self) -> tuple[int, int]:
         """(answers, bytes) on disk (0, 0 without a disk cache). A full count: not for the main
