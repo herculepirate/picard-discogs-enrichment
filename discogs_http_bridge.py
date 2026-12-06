@@ -107,6 +107,8 @@ class PicardHttp:
                     return None
                 self.used += 1
             document, error = self._wait(lambda done: self.client._get(path, done))
+            if error and (self.last_status in (0, 429) or self.last_status >= 500):
+                self.unavailable.add('discogs')       # (busy, down, no answer - never a 404 or a refused token)
             if error or not isinstance(document, dict):
                 return None
             if path.startswith('/releases/') and document.get('id'):

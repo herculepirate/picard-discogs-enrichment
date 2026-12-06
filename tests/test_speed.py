@@ -93,6 +93,19 @@ class AlbumAnswersKept(unittest.TestCase):
         self.assertIsNone(h.get_json(gone, 'mb'))
         self.assertEqual(len(sent), 3)
 
+    def test_a_busy_discogs_is_noted_a_missing_release_is_not(self):
+        # (OUT-3: a database that did not answer is no verdict - the album's mark is left as it is)
+        h, sent = self.http([(None, 429), (None, 503), (None, 0), (None, 404), (None, 401), (None, 403)])
+        h.client = types.SimpleNamespace(_get=lambda path, done: None)
+        for i in range(3):                             # (busy, down, no answer)
+            h.unavailable.clear()
+            self.assertIsNone(h.get_json(f'https://api.discogs.com/releases/{i}', 'discogs'))
+            self.assertEqual(h.unavailable, {'discogs'})
+        for i in range(3, 6):                          # (no such release; a refused token: answers)
+            h.unavailable.clear()
+            self.assertIsNone(h.get_json(f'https://api.discogs.com/releases/{i}', 'discogs'))
+            self.assertEqual(h.unavailable, set())
+
     def test_text_kept_too(self):
         h, sent = self.http([('<xml/>', 200)])
         url = 'https://db.cue.tools/lookup2.php?toc=1'

@@ -563,12 +563,18 @@ def _earliest_original(targets, fields: dict, metadata) -> None:
 _MARK_BY_ALBUM: dict = {}
 
 
-def _mark_album(album, targets, unproven: bool) -> None:
+def _mark_album(album, targets, unproven: bool, busy=()) -> None:
+    """TagMender's mark on the album's files (mark_pressing), and the verdict kept for its late
+    files. OUT-3: unproven only because a database did not answer (BUSY: the hosts) is no
+    verdict - every file's mark is left as it is, as TagMender holds such an album."""
+    if unproven and busy:
+        targets, unproven = [], None
     try:                                      # (files Picard could not place on the release: not its)
         unplaced = {id(f.metadata) for f in album.unmatched_files.iterfiles()}
     except Exception:
         unplaced = set()
-    mark_pressing([t for t in targets if id(t[0]) not in unplaced], unproven, _file_originals(album))
+    if targets:
+        mark_pressing([t for t in targets if id(t[0]) not in unplaced], unproven, _file_originals(album))
     if len(_MARK_BY_ALBUM) >= _APPLIED_LIMIT:
         _MARK_BY_ALBUM.clear()
     try:
@@ -583,8 +589,8 @@ def _mark_late_file(track, file) -> None:
     album = getattr(track, 'album', None)
     entry = _MARK_BY_ALBUM.get(id(album)) if album is not None else None
     metadata = getattr(file, 'metadata', None)
-    if not entry or entry[0]() is not album or metadata is None:
-        return
+    if not entry or entry[0]() is not album or metadata is None or entry[1] is None:
+        return                                # (None: a busy database - no verdict, OUT-3)
     mark_pressing([(metadata, None)], entry[1], {id(metadata): getattr(file, 'orig_metadata', None)})
 
 
@@ -1069,7 +1075,8 @@ def process_album(api, album, metadata, release) -> None:
 
             if state['mb_foreign']:
                 _drop_mb_pressing(album, metadata, op, set(fields), state['kind'])
-            _mark_album(album, targets, bool(state.get('unproven')) and not state.get('mb_proven'))
+            _mark_album(album, targets, bool(state.get('unproven')) and not state.get('mb_proven'),
+                        state.get('busy'))
             if state.get('unproven') and not state.get('mb_proven'):
                 _earliest_original(targets, fields, metadata)
             changed = {k: (before.get(k), list(metadata.getall(k)))
@@ -1534,7 +1541,7 @@ def process_album(api, album, metadata, release) -> None:
         if pick is None:
             plugin_log.decision(op, 'no Discogs release of the album fits your files: no Discogs data')
             # (the MusicBrainz release Picard matched, proven by your copy, settles the pressing too)
-            _mark_album(album, _album_metadata_targets(album, metadata), not mb_proven)
+            _mark_album(album, _album_metadata_targets(album, metadata), not mb_proven, state.get('busy'))
             _refresh_album_ui(album)
             return
         rid = pick['cand'].get('id')
@@ -1617,9 +1624,14 @@ def process_album(api, album, metadata, release) -> None:
                 _start()                      # (your copy says nothing of its pressing: as 0.4.0)
                 return
             _log_verdict(op, verdict, http)
-            if 'mb' in getattr(http, 'unavailable', ()) and verdict.get('status') not in ('auto', 'move'):
-                msg = ('Discogs Enrichment: MusicBrainz did not answer, so your disc ID could not be '
-                       'checked for this album - reload it later')
+            busy = sorted(h for h in getattr(http, 'unavailable', None) or () if h in ('mb', 'discogs'))
+            # (kept whatever the verdict: only an unproven pressing leaves the marks as they are)
+            state['busy'] = tuple(busy)
+            if busy and verdict.get('status') not in ('auto', 'move'):
+                # OUT-3: a database that did not answer is no verdict - TagMender's mark is left as it is
+                names = ' and '.join({'mb': 'MusicBrainz', 'discogs': 'Discogs'}.get(h, h) for h in busy)
+                msg = (f'Discogs Enrichment: {names} did not answer, so this album\'s pressing could not be '
+                       'checked - its TagMender mark is left as it is; reload it later')
                 plugin_log.event(op, msg)
                 try:
                     album.tagger.window.set_statusbar_message(msg, timeout=15000, echo=None, translate=None)
