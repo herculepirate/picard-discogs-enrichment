@@ -634,6 +634,25 @@ class DiscogsAnswersKeptOnDisk(unittest.TestCase):
                 h.get_json('https://api.discogs.com/releases/1', 'discogs')
         self.assertEqual((h.used, len(waits), h.spent), (2, 2, True))   # (reuse off: each one sent)
 
+    def test_the_bridge_hands_out_copies_never_the_caches_own(self):
+        cl = _client_module()
+        with mock.patch.object(cl, 'settings', {'use_cache': True}):
+            h, waits = self.bridge_over(cl)
+            got = h.get_json('https://api.discogs.com/releases/1', 'discogs')
+            got['tracklist'] = ['changed by a caller']
+            self.assertEqual(cl._RESPONSE_CACHE.get('/releases/1')[2], {'id': 1})
+            self.assertEqual(h.get_json('https://api.discogs.com/releases/1', 'discogs'), {'id': 1})
+            # (a live answer: the one the cache keeps is not the caller's either)
+            sent = []
+            h.client = self.client(cl, sent)
+            h._wait = lambda start: (start(lambda d, r, e: None), (cl._RESPONSE_CACHE.get('/releases/5')[2], None))[1]
+            cl._RESPONSE_CACHE.forget_memory()
+            sent_doc = {'id': 5}
+            h.client._get = lambda path, done, **k: (cl._RESPONSE_CACHE.put(path, sent_doc), done(sent_doc, None, None))
+            live = h.get_json('https://api.discogs.com/releases/5', 'discogs')
+            live['notes'] = 'changed'
+            self.assertNotIn('notes', cl._RESPONSE_CACHE.get('/releases/5')[2])
+
     def test_the_use_cache_option_is_honoured(self):
         cl = _client_module()
         cl._RESPONSE_CACHE = self.cache()

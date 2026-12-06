@@ -142,6 +142,9 @@ class PicardHttp:
                 self.last_status = status
                 if status != 200 or not isinstance(document, dict):
                     return None                       # (a "not found" kept: an answer, not a busy site)
+                # (the caller's own copy: the cache's dict stays as Discogs sent it, whatever
+                # TagMender's code does with what it is given - about a millisecond, on the worker)
+                document = copy.deepcopy(document)
                 if path.startswith('/releases/') and document.get('id'):
                     self.releases[str(document['id'])] = document
                 return document
@@ -156,6 +159,7 @@ class PicardHttp:
                 self.unavailable.add('discogs')       # (busy, down, no answer - never a 404 or a refused token)
             if error or not isinstance(document, dict):
                 return None
+            document = copy.deepcopy(document)        # (the one just kept in the cache too)
             if path.startswith('/releases/') and document.get('id'):
                 self.releases[str(document['id'])] = document
             return document
