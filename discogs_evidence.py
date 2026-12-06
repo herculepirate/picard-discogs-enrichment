@@ -89,6 +89,34 @@ def read_copy(loc: Location) -> dict[str, Any]:
                          exclude=loc.get('exclude') or ())
 
 
+class FolderReading:
+    """One album's folder read once (it may be on a network share): read() gives each caller
+    its own copy of read_copy's answer (deciding marks the album it reads), kind() the copy
+    worker's copy_kind answer when it was for the same folder (else it is worked out here)."""
+
+    def __init__(self, loc: Location, known_kind: tuple | None = None) -> None:
+        self.loc = loc
+        self._known_kind = known_kind      # ((folder, (kind, why)) from the copy worker, or None)
+        self._album: dict[str, Any] | None = None
+        self.reads = 0
+
+    def read(self) -> dict[str, Any]:
+        import copy
+        if self._album is None:
+            self._album = read_copy(self.loc)
+            self.reads += 1
+        return copy.deepcopy(self._album)
+
+    def kind(self, paths, copy_kind) -> tuple[str, str]:
+        known = self._known_kind
+        if known and known[0] == self.loc['album_dir'] and known[1] is not None:
+            return tuple(known[1])
+        try:
+            return tuple(copy_kind(paths, self.loc['album_dir']))
+        except Exception:
+            return ('', '')
+
+
 # media_hint values -> what MusicBrainz's media tag says for them (for ranking)
 _MEDIA_NAMES = {'cd': 'CD', 'vinyl': 'Vinyl', 'sacd': 'SACD', 'cassette': 'Cassette',
                 'dvd': 'DVD', 'bluray': 'Blu-ray', 'digital': 'Digital Media'}

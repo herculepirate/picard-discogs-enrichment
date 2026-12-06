@@ -459,6 +459,58 @@ class DiscogsAnswersKeptOnDisk(unittest.TestCase):
         self.assertEqual(cl._RESPONSE_CACHE.get('/releases/1')[2], {'id': 1})   # (not stored)
 
 
+class FolderReadOncePerAlbum(unittest.TestCase):
+    """The evidence job reads the album's folder once: read_copy's answer copied for each use,
+    the copy worker's copy_kind answer used when it was for the same folder."""
+
+    def album(self):
+        root = Path(tempfile.mkdtemp())
+        d = root / 'Band' / 'Album [CD]'
+        d.mkdir(parents=True)
+        for i in range(1, 4):
+            wav(d / f'{i:02d} Song {i}.wav')
+        return d, sorted(str(p) for p in d.glob('*.wav'))
+
+    def test_read_once_each_use_its_own_copy(self):
+        d, files = self.album()
+        loc = de.album_location(files)
+        calls = []
+        real = tr.read_album
+        with mock.patch.object(tr, 'read_album', lambda *a, **k: calls.append(a) or real(*a, **k)):
+            once = de.FolderReading(loc)
+            quick, album_d, again = once.read(), once.read(), once.read()
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(once.reads, 1)
+        self.assertEqual(quick, de.read_copy(loc))
+        album_d['marked'] = True                   # (deciding marks the album it reads)
+        (album_d.get('tracks') or [{}])[0]['changed'] = True
+        self.assertNotIn('marked', again)
+        self.assertEqual(again, quick)
+        self.assertEqual(de.copy_evidence(album_d), de.copy_evidence(quick))
+
+    def test_the_copy_workers_kind_is_used(self):
+        d, files = self.album()
+        loc = de.album_location(files)
+        kind = mock.Mock(return_value=('cd', 'the folder name'))
+        self.assertEqual(de.FolderReading(loc, (loc['album_dir'], ('vinyl', 'x'))).kind(files, kind),
+                         ('vinyl', 'x'))
+        self.assertEqual(de.FolderReading(loc, (loc['album_dir'], ('', ''))).kind(files, kind), ('', ''))
+        kind.assert_not_called()
+        # (not there yet, or for another folder - a disc of a set: worked out here)
+        self.assertEqual(de.FolderReading(loc, None).kind(files, kind), ('cd', 'the folder name'))
+        self.assertEqual(de.FolderReading(loc, ('/elsewhere', ('vinyl', 'x'))).kind(files, kind),
+                         ('cd', 'the folder name'))
+        self.assertEqual(kind.call_count, 2)
+        self.assertEqual(de.FolderReading(loc).kind(files, dk.copy_kind), dk.copy_kind(files, str(d)))
+
+    def test_the_evidence_job_reads_through_it(self):
+        src = (ROOT / '__init__.py').read_text()
+        job = src[src.index('def _job_reading():'):src.index('def _apply(release_id, why')]
+        self.assertNotIn('read_copy(', job)
+        self.assertNotIn('copy_kind(paths', job)
+        self.assertEqual(job.count('once.read()'), 3)
+
+
 class _Handler(http.server.BaseHTTPRequestHandler):
     protocol_version = 'HTTP/1.1'
     peers = []

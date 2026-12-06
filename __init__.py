@@ -93,7 +93,8 @@ from .discogs_mapping import (
 from .discogs_disc_dialog import CONFIDENT_DISC_SCORE, DiscMappingDialog, auto_map
 from .discogs_evidence import (album_location, contradicts_release, copy_evidence,
                                discid_verdict, evidence_summary, has_copy_evidence, has_scans, match_facts,
-                               mb_release_discids, read_copy, search_terms, with_matched_names)
+                               mb_release_discids, read_copy, search_terms, with_matched_names,
+                               FolderReading)
 from .discogs_decide import album_pick, album_releases, musicbrainz_original, musicbrainz_proven, musicbrainz_by_barcode, decide, shared_pressing_keys, match_detail, musicbrainz_release_of, proof_rank, release_row, settled_without_scans
 from .discogs_decide import explain as explain_verdict
 from .discogs_lone import drop_lone_recording
@@ -1255,9 +1256,16 @@ def process_album(api, album, metadata, release) -> None:
     if no_files:
         plugin_log.detail(op, 'no files on the album yet \u2014 the folder is not read')
 
+    # what the copy worker found your copy is made from: the evidence job uses it (the folder
+    # read once), not reading it again - (folder, (kind, why)), set on the copy worker's thread
+    kind_found: dict = {}
+
     def _kind_job():
         with _reading_once():               # (each file read once: copy_kind reads them several ways)
-            return copy_kind(paths, _album_folder_of(paths))
+            folder = _album_folder_of(paths)
+            result = copy_kind(paths, folder)
+            kind_found['kind'] = (folder, tuple(result or ('', '')))
+            return result
 
     if linked_id and first == 'mb':
         # MusicBrainz's link is applied at once: reading your copy waits its turn behind other
@@ -1319,11 +1327,9 @@ def process_album(api, album, metadata, release) -> None:
         loc = album_location(paths)
         if loc is None:
             return {'loc': None}
-        try:
-            kind = copy_kind(paths, loc['album_dir'])
-        except Exception:
-            kind = ('', '')
-        quick = read_copy(loc)
+        once = FolderReading(loc, kind_found.get('kind'))
+        kind = once.kind(paths, copy_kind)
+        quick = once.read()
         named_by = with_matched_names(quick, matched_artist, matched_title)
         job = {'loc': loc, 'kind': kind, 'named_by': named_by, 'ocr': None, 'scans': None, 'merged': {}, 'verdict': None, 'http': None}
         scans = None
@@ -1385,7 +1391,7 @@ def process_album(api, album, metadata, release) -> None:
             if settled_without_scans(verdict):
                 job.update(merged=quick_merged, ev=quick_ev, http=http, verdict=verdict, fast=True)
                 return job
-        album_d = read_copy(loc)                # (afresh: deciding marks the album it reads)
+        album_d = once.read()                   # (afresh: deciding marks the album it reads)
         with_matched_names(album_d, matched_artist, matched_title)
         if want_ocr:
             job['ocr'] = probe = OCR.probe()
@@ -1416,7 +1422,7 @@ def process_album(api, album, metadata, release) -> None:
                             have_barcode=bool(album_d.get('barcodes')), deep=True, extra=extra)
             job['deep'] = deep
             if deep.get('ok'):
-                again = read_copy(loc)
+                again = once.read()
                 with_matched_names(again, matched_artist, matched_title)
                 merged2 = merge_scans(again, loc['album_dir'], deep)
                 http.budget += DEEP_EXTRA_REQUESTS
