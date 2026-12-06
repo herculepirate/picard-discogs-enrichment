@@ -113,15 +113,20 @@ def scans_summary(scans: dict | None, merged: dict) -> str:
     return '; '.join(bits)
 
 
-# a matrix / runout code read off a disc's rings, as one looks: one token of 6 to 24 letters,
-# digits and dashes, two letters and four digits at least ("QDISS0201CDD-1", "GQCS-91470") - the
-# rings' OCR noise ("15", "A00", "Made in EU") is not one
-_MATRIX_TOKEN = re.compile(r'(?<![A-Za-z0-9-])[A-Za-z0-9][A-Za-z0-9-]{5,23}(?![A-Za-z0-9-])')
+# a matrix / runout code read off a disc's rings: a token with four digits at least, letters
+# optional ("A0100543454-0101", "82613-2", "972-2", "30123"), or an IFPI code ("IFPI L041"); the
+# rings' OCR noise ("15 A00", a lone "L042") and a bare year are not one
+_RING_TOKEN = re.compile(r'[A-Za-z0-9][A-Za-z0-9/.-]*')
+_IFPI = re.compile(r'\bIFPI\s*[A-Z0-9]{4,5}\b', re.I)
+_YEAR = re.compile(r'(19|20)\d\d')
 
 
 def _matrix_codes(text: str) -> list[str]:
-    return [t for t in _MATRIX_TOKEN.findall(text or '')
-            if sum(c.isalpha() for c in t) >= 2 and sum(c.isdigit() for c in t) >= 4]
+    text = text or ''
+    found = [' '.join(m.group(0).split()) for m in _IFPI.finditer(text)]
+    found += [t for t in _RING_TOKEN.findall(_IFPI.sub(' ', text))
+              if sum(c.isdigit() for c in t) >= 4 and not _YEAR.fullmatch(t)]
+    return found
 
 
 def first_reading_codes(scans: dict | None) -> list[str]:

@@ -236,8 +236,16 @@ class DeepReadingOnlyWithoutCodes(unittest.TestCase):
         self.assertFalse(do.deep_reading_wanted(self.scans(rings='Made in Japan GQCS-91470'))[0])
 
     def test_ring_noise_is_no_matrix(self):
-        for noise in ('15 A00 Made in EU', 'ab12c 2003 xx-1', '123456', 'IFPI L042 abcd'):
+        for noise in ('15 A00 Made in EU', 'ab12c 2003 xx-1', 'L042', '15 A00\nL042 x1', 'IFPI', '1994'):
             self.assertTrue(do.deep_reading_wanted(self.scans(rings=noise))[0], noise)
+
+    def test_real_matrices_count(self):
+        for ring, code in (('SONY DADC A0100543454-0101', 'A0100543454-0101'),
+                           ('ATLANTIC 82613-2', '82613-2'), ('538 972-2 01', '972-2'),
+                           ('DIDP 30123', '30123'), ('IFPI L041', 'IFPI L041'), ('ifpi 0123', 'ifpi 0123')):
+            wanted, why = do.deep_reading_wanted(self.scans(rings=ring))
+            self.assertFalse(wanted, ring)
+            self.assertIn(code, why)
 
     def test_codes_only_in_the_folders_documents_do_not_count(self):
         # (an .nfo / notes / rip log with a barcode and catalogue number: typed, not on the scans)
