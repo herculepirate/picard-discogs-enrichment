@@ -508,6 +508,46 @@ class DiscogsAnswersKeptOnDisk(unittest.TestCase):
         self.assertLessEqual(wal.stat().st_size if wal.exists() else 0, dc.WAL_LIMIT)
         self.assertTrue(self.cache().get('/releases/new')[0])
 
+    def test_an_answer_read_before_clear_is_never_put_back(self):
+        c = self.cache()
+        c.put('/releases/1', {'id': 1})
+        c.forget_memory()
+        real = dc.json.loads
+
+        def cleared_meanwhile(body):              # (Clear cache between the read and the memory)
+            c.clear()
+            return real(body)
+        with mock.patch.object(dc.json, 'loads', cleared_meanwhile):
+            self.assertFalse(c.get('/releases/1')[0])
+        self.assertEqual(len(c._memory), 0)
+        self.assertFalse(c.get('/releases/1')[0])
+        self.assertFalse(self.cache().get('/releases/1')[0])
+
+    def test_a_connection_opened_while_clearing_is_not_used(self):
+        c = self.cache()
+        c.put('/releases/1', {'id': 1})
+        c.close()
+        c.forget_memory()
+        real = dc.sqlite3.connect
+        once = []
+
+        def slow_connect(*a, **k):                # (another thread clears while this one opens)
+            db = real(*a, **k)
+            if not once:
+                once.append(1)
+                t = threading.Thread(target=c.clear)
+                t.start()
+                t.join()
+            return db
+        with mock.patch.object(dc.sqlite3, 'connect', slow_connect):
+            self.assertFalse(c.get('/releases/1')[0])
+            self.assertFalse(c.get('/releases/1')[0])      # (the new, empty file)
+            self.assertTrue(c.put('/releases/2', {'id': 2}))
+        c.close()
+        fresh = self.cache()
+        self.assertFalse(fresh.get('/releases/1')[0])
+        self.assertTrue(fresh.get('/releases/2')[0])
+
     def test_clear_removes_the_file_at_once(self):
         import time as _t
         self.big_file()

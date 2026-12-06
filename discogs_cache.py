@@ -152,14 +152,17 @@ class ResponseCache:
             except Exception:
                 db.close()
                 raise
+            if generation != self._generation:
+                db.close()                    # (cleared while it opened: the old file - not used)
+                return None
             loc.db, loc.generation = db, generation
             return db
-        except sqlite3.OperationalError as exc:
-            if 'locked' not in str(exc).lower() and 'busy' not in str(exc).lower():
-                self._give_up(exc)
-            return None                       # (busy: this once without the disk)
         except Exception as exc:
-            self._give_up(exc)
+            busy = isinstance(exc, sqlite3.OperationalError) and \
+                ('locked' in str(exc).lower() or 'busy' in str(exc).lower())
+            # (busy, or the file removed by Clear cache while it opened: this once without the disk)
+            if not busy and generation == self._generation:
+                self._give_up(exc)
             return None
 
     def _drop_local(self) -> None:
@@ -181,6 +184,9 @@ class ResponseCache:
         if isinstance(exc, sqlite3.OperationalError) and \
                 ('locked' in str(exc).lower() or 'busy' in str(exc).lower()):
             return
+        if getattr(self._local, 'generation', None) != self._generation:
+            self._drop_local()               # (the file was removed by Clear cache meanwhile)
+            return
         self._give_up(exc)
 
     # -- the API (any thread; on Picard's main thread too) ------------------------------------
@@ -190,6 +196,7 @@ class ResponseCache:
         read at most; nothing written (when it was used is noted for maintain())."""
         try:
             now = self._clock()
+            generation = self._generation
             with self._lock:
                 kept = self._memory.get(key)
                 if kept is not None:
@@ -214,6 +221,8 @@ class ResponseCache:
             except ValueError:
                 return False, 0, None
             with self._lock:
+                if generation != self._generation:
+                    return False, 0, None     # (read before Clear cache: never put back)
                 self._remember(key, expires, int(status), document)
                 self._touched[key] = now
             return True, int(status), document
@@ -381,12 +390,9 @@ class ResponseCache:
         """Drop every answer, in memory and on disk: the file is removed (no long DELETE on the
         main thread) and every thread's connection opened again on its next use."""
         try:
-            with self._lock:
-                self._memory.clear()
-                self._touched.clear()
-                self._stores = 0
-                self._generation += 1
             self._drop_local()
+            # (the file first, then the generation: a connection opened, or an answer read,
+            # before the generation moved is from the old file - _conn() and get() check it)
             if self._path is not None:
                 for suffix in ('', '-wal', '-shm'):
                     try:
@@ -395,6 +401,11 @@ class ResponseCache:
                         pass
                     except OSError as exc:
                         self._warn(f'{self._path}{suffix} not removed ({exc!r})')
+            with self._lock:
+                self._generation += 1
+                self._memory.clear()
+                self._touched.clear()
+                self._stores = 0
             self._broken = False             # (a new file: worth trying again)
         except Exception:
             pass
