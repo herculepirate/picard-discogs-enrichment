@@ -23,7 +23,7 @@ from PyQt6.QtCore import QUrl
 from picard.util.thread import to_main
 from picard.webservice import WSRequest
 
-from .discogs_client import _RESPONSE_CACHE, DISCOGS_HOST, USER_AGENT
+from .discogs_client import DISCOGS_HOST, USER_AGENT
 from .discogs_runtime import log
 from .discogs_logging import plugin_log
 
@@ -130,15 +130,28 @@ class PicardHttp:
             return None                               # (no token: Discogs is not asked)
         if host == 'discogs':
             path = url.split(DISCOGS_HOST, 1)[1] if DISCOGS_HOST in url else url
-            cached = path in _RESPONSE_CACHE
-            if not cached:
-                if self.used >= self.budget:
-                    self.spent = True
-                    return None
-                self.used += 1
+            # (one look-up, as _get makes it - the reuse option honoured: an answer kept costs no
+            # budget and is not asked for; any other is a request, counted)
+            found, status, document = self.client.cached_answer(path)
+            if found:
+                self._count('discogs', 0.0, True)
+                try:
+                    plugin_log.request(self.op or 'lookup', 'Discogs', path, cached=True)
+                except Exception:
+                    pass
+                self.last_status = status
+                if status != 200 or not isinstance(document, dict):
+                    return None                       # (a "not found" kept: an answer, not a busy site)
+                if path.startswith('/releases/') and document.get('id'):
+                    self.releases[str(document['id'])] = document
+                return document
+            if self.used >= self.budget:
+                self.spent = True
+                return None
+            self.used += 1
             started = time.monotonic()
-            document, error = self._wait(lambda done: self.client._get(path, done))
-            self._count('discogs', time.monotonic() - started, cached)
+            document, error = self._wait(lambda done: self.client._get(path, done, looked_up=True))
+            self._count('discogs', time.monotonic() - started, False)
             if error and (self.last_status in (0, 429) or self.last_status >= 500):
                 self.unavailable.add('discogs')       # (busy, down, no answer - never a 404 or a refused token)
             if error or not isinstance(document, dict):

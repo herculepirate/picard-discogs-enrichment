@@ -62,6 +62,14 @@ _ARTIST_MBID_CACHE: dict = {}
 _ARTIST_LOOKUP_TIMEOUT_MS = 30000
 
 
+def _reuse_answers() -> bool:
+    """The user's "Reuse Discogs responses" option."""
+    try:
+        return bool(settings['use_cache'])
+    except Exception:
+        return True
+
+
 def clear_cache(persistent: bool = True) -> None:
     """Drop everything cached. Exposed so a user can force fresh data. PERSISTENT False (the
     plugin disabled, or updated): only what is in memory - the answers on disk stay."""
@@ -153,19 +161,27 @@ class DiscogsClient:
                           exc_info=True)
         return _inner
 
-    def _get(self, path: str, handler: Callable, use_cache: bool = True) -> None:
+    def cached_answer(self, path: str) -> tuple[bool, int, Any]:
+        """What _get would answer from the cache, without asking Discogs: (found, status,
+        document) - (False, 0, None) when the answer is not kept or reuse is off. One look-up,
+        on any thread (the bridge's worker counts its budget by it)."""
+        if not _reuse_answers():
+            return False, 0, None
+        return _RESPONSE_CACHE.get(path)
+
+    def _get(self, path: str, handler: Callable, use_cache: bool = True,
+             looked_up: bool = False) -> None:
         # Honour the user's setting; the parameter stays so callers can force
-        # a fresh fetch regardless.
-        try:
-            use_cache = use_cache and bool(settings['use_cache'])
-        except Exception:
-            pass
+        # a fresh fetch regardless. LOOKED_UP: the caller found no answer kept
+        # (cached_answer) - not looked up again; a fresh answer is still kept.
+        use_cache = use_cache and _reuse_answers()
         op = getattr(self, 'op', None) or plugin_log.new_operation('discogs')
         # the album this client works for: busy until the answer is handled (discogs_activity)
         album = getattr(self, 'album', None)
         if album is not None:
             handler = activity.wrap(album, 'asking Discogs', handler, getattr(self, 'album_title', ''))
-        found, status, document = _RESPONSE_CACHE.get(path) if use_cache else (False, 0, None)
+        found, status, document = _RESPONSE_CACHE.get(path) if use_cache and not looked_up \
+            else (False, 0, None)
         if found:
             plugin_log.request(op, 'Discogs', path, cached=True)
             log.debug('Discogs Enrichment: cache hit for %s', path)

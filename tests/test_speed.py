@@ -101,7 +101,8 @@ class AlbumAnswersKept(unittest.TestCase):
     def test_a_busy_discogs_is_noted_a_missing_release_is_not(self):
         # (OUT-3: a database that did not answer is no verdict - the album's mark is left as it is)
         h, sent = self.http([(None, 429), (None, 503), (None, 0), (None, 404), (None, 401), (None, 403)])
-        h.client = types.SimpleNamespace(_get=lambda path, done: None)
+        h.client = types.SimpleNamespace(_get=lambda path, done, **k: None,
+                                         cached_answer=lambda path: (False, 0, None))
         for i in range(3):                             # (busy, down, no answer)
             h.unavailable.clear()
             self.assertIsNone(h.get_json(f'https://api.discogs.com/releases/{i}', 'discogs'))
@@ -462,6 +463,32 @@ class DiscogsAnswersKeptOnDisk(unittest.TestCase):
         for f in self.dir.iterdir():
             self.assertNotIn(TOKEN.encode(), f.read_bytes())
 
+    def bridge_over(self, cl):
+        bridge = _bridge()
+        cl._RESPONSE_CACHE = self.cache()
+        cl._RESPONSE_CACHE.put('/releases/1', {'id': 1})
+        cl._RESPONSE_CACHE.put('/releases/404', None, 404)
+        sent = []
+        h = bridge.PicardHttp(self.client(cl, sent), None, budget=2)
+        waits = []
+        h._wait = lambda start: (waits.append(1), ({'id': 1}, None))[1]
+        return h, waits
+
+    def test_the_bridge_budget_counts_what_is_really_sent(self):
+        cl = _client_module()
+        with mock.patch.object(cl, 'settings', {'use_cache': True}):
+            h, waits = self.bridge_over(cl)
+            for _ in range(5):
+                self.assertEqual(h.get_json('https://api.discogs.com/releases/1', 'discogs'), {'id': 1})
+            self.assertIsNone(h.get_json('https://api.discogs.com/releases/404', 'discogs'))
+        self.assertEqual((h.used, len(waits), h.spent), (0, 0, False))
+        self.assertEqual(h.unavailable, set())
+        with mock.patch.object(cl, 'settings', {'use_cache': False}):
+            h, waits = self.bridge_over(cl)
+            for _ in range(5):
+                h.get_json('https://api.discogs.com/releases/1', 'discogs')
+        self.assertEqual((h.used, len(waits), h.spent), (2, 2, True))   # (reuse off: each one sent)
+
     def test_the_use_cache_option_is_honoured(self):
         cl = _client_module()
         cl._RESPONSE_CACHE = self.cache()
@@ -561,13 +588,16 @@ class RequestsAndStagesLogged(unittest.TestCase):
 
     def test_discogs_time_counted_cached_or_sent(self):
         bridge = _bridge()
-        bridge._RESPONSE_CACHE['/releases/1'] = {'id': 1}
-        h = bridge.PicardHttp(types.SimpleNamespace(_get=None), None)
-        h._wait = lambda start: ({'id': 1}, None)
-        h.get_json('https://api.discogs.com/releases/1', 'discogs')
-        h.get_json('https://api.discogs.com/releases/2', 'discogs')
+        kept = {'/releases/1': {'id': 1}}
+        client = types.SimpleNamespace(
+            _get=None, cached_answer=lambda p: (True, 200, kept[p]) if p in kept else (False, 0, None))
+        h = bridge.PicardHttp(client, None)
+        h._wait = lambda start: ({'id': 2}, None)
+        self.assertEqual(h.get_json('https://api.discogs.com/releases/1', 'discogs'), {'id': 1})
+        self.assertEqual(h.get_json('https://api.discogs.com/releases/2', 'discogs'), {'id': 2})
         self.assertEqual(h.waited['discogs'][1:], [2, 1])
         self.assertEqual(h.used, 1)
+        self.assertEqual(set(h.releases), {'1', '2'})
 
     def test_the_timing_line(self):
         now = [100.0]
