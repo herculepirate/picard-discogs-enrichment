@@ -43,8 +43,12 @@ MAX_BYTES = 200 * 1024 * 1024
 CHECK_EVERY = 200
 # how long a call waits for the file another thread is writing (then: a miss / memory only)
 BUSY_MS = 50
-# rows dropped per statement by maintain() (each its own short write)
-TRIM_BATCH = 500
+# rows dropped per statement by maintain() (each its own short write), and the pause after
+# each, the write lock free for Picard's main thread to store an answer
+TRIM_BATCH = 50
+TRIM_PAUSE_S = 0.005
+# how long a store waits for maintain()'s write in progress (then: memory only, this once)
+PUT_WAIT_S = 0.010
 SCHEMA_VERSION = 2
 # the WAL file is kept to this size once checkpointed (a big trim must not leave hundreds of MB)
 WAL_LIMIT = 16 * 1024 * 1024
@@ -99,6 +103,9 @@ class ResponseCache:
         self._clock = clock
         self._log = log
         self._lock = threading.Lock()        # (the memory, the counters: never held over disk work)
+        # (one writer at a time in this process, handed over at once: sqlite's own busy wait
+        # polls in growing sleeps, and a store waiting on a trim's batches could miss every gap)
+        self._writing = threading.Lock()
         self._local = threading.local()      # (each thread's connection)
         self._generation = 0                 # (bumped by clear(): every connection opened again)
         self._broken = False                 # (the disk given up: memory only)
@@ -236,9 +243,14 @@ class ResponseCache:
             if db is not None:
                 try:
                     body = json.dumps(document, separators=(',', ':'))
-                    db.execute('INSERT OR REPLACE INTO answers (key, status, expires, used, size, body) '
-                               'VALUES (?, ?, ?, ?, ?, ?)', (key, int(status), expires, now,
-                                                              len(body) + len(key), body))
+                    if not self._writing.acquire(timeout=PUT_WAIT_S):
+                        return True           # (maintain() busy: kept in memory only, this once)
+                    try:
+                        db.execute('INSERT OR REPLACE INTO answers (key, status, expires, used, size, body) '
+                                   'VALUES (?, ?, ?, ?, ?, ?)', (key, int(status), expires, now,
+                                                                  len(body) + len(key), body))
+                    finally:
+                        self._writing.release()
                 except (sqlite3.Error, TypeError, ValueError) as exc:
                     self._disk_failed(exc)
                 else:
@@ -287,12 +299,23 @@ class ResponseCache:
             now = self._clock()
             with self._lock:
                 touched, self._touched = self._touched, {}
-            if touched:
-                db.executemany('UPDATE answers SET used = ? WHERE key = ? AND used < ?',
-                               [(t, k, t) for k, t in touched.items()])
-            while db.execute('DELETE FROM answers WHERE key IN (SELECT key FROM answers WHERE expires <= ? '
-                             'LIMIT ?)', (now, TRIM_BATCH)).rowcount:
-                pass
+            touched = list(touched.items())
+            for i in range(0, len(touched), TRIM_BATCH):
+                with self._writing:
+                    db.execute('BEGIN')
+                    try:
+                        db.executemany('UPDATE answers SET used = ? WHERE key = ? AND used < ?',
+                                       [(t, k, t) for k, t in touched[i:i + TRIM_BATCH]])
+                    finally:
+                        db.execute('COMMIT')
+                time.sleep(TRIM_PAUSE_S)
+            while generation == self._generation:
+                with self._writing:
+                    dropped = db.execute('DELETE FROM answers WHERE key IN (SELECT key FROM answers '
+                                         'WHERE expires <= ? LIMIT ?)', (now, TRIM_BATCH)).rowcount
+                if not dropped:
+                    break
+                time.sleep(TRIM_PAUSE_S)
             count, size = db.execute('SELECT COUNT(*), COALESCE(SUM(size), 0) FROM answers').fetchone()
             if count > self._max_entries or size > self._max_bytes:
                 # (down to 90% of the bounds, so the next stores do not each trim again)
@@ -306,27 +329,33 @@ class ResponseCache:
                     for k, s in rows:
                         if n <= keep_n and size <= keep_b:
                             break
-                        drop.append((k,))
+                        drop.append(k)
                         n -= 1
                         size -= s
-                    db.executemany('DELETE FROM answers WHERE key = ?', drop)
+                    # (one statement, one short write; then the lock is free a moment)
+                    with self._writing:
+                        db.execute(f'DELETE FROM answers WHERE key IN ({",".join("?" * len(drop))})', drop)
                     count = n
+                    time.sleep(TRIM_PAUSE_S)
             self._checkpoint(db)
         except sqlite3.Error as exc:
             self._disk_failed(exc)
         except Exception:
             pass
 
-    @staticmethod
-    def _checkpoint(db) -> None:
-        """Fold the WAL into the file and empty it: PASSIVE first (never holds a writer up),
-        then TRUNCATE (little left to do; if a reader or writer is busy it gives up after
-        BUSY_MS, and the next one does it)."""
-        for mode in ('PASSIVE', 'TRUNCATE'):
-            try:
-                db.execute(f'PRAGMA wal_checkpoint({mode})').fetchall()
-            except sqlite3.Error:
-                return
+    def _checkpoint(self, db) -> None:
+        """Fold the WAL into the file and cut it back: a PASSIVE checkpoint (never waits for, or
+        blocks, a writer), then - the WAL still over WAL_LIMIT - a TRUNCATE one, which blocks
+        writers while it runs: under the write lock, so a store meanwhile skips the disk
+        (PUT_WAIT_S) rather than wait for it."""
+        try:
+            db.execute('PRAGMA wal_checkpoint(PASSIVE)').fetchall()
+            wal = Path(str(self._path) + '-wal')
+            if wal.exists() and wal.stat().st_size > WAL_LIMIT:
+                with self._writing:
+                    db.execute('PRAGMA wal_checkpoint(TRUNCATE)').fetchall()
+        except (sqlite3.Error, OSError):
+            pass
 
     def size(self) -> tuple[int, int]:
         """(answers, bytes) on disk (0, 0 without a disk cache). A full count: not for the main

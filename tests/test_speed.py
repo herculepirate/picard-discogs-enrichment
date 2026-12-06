@@ -457,6 +457,25 @@ class DiscogsAnswersKeptOnDisk(unittest.TestCase):
         self.assertLess(slow[-1], 0.050, slow)
         maintain.assert_not_called()                     # (60 stores: under CHECK_EVERY)
 
+    def test_stores_stay_quick_while_a_big_trim_runs(self):
+        import time as _t
+        self.big_file()
+        c = self.cache(max_bytes=4 * 1024 * 1024)
+        c.get('/releases/warm')                          # (this thread's connection opened)
+        trim = threading.Thread(target=c.maintain)
+        times = []
+        trim.start()
+        while trim.is_alive() or len(times) < 20:
+            started = _t.perf_counter()
+            c.put(f'/database/search?q={len(times)}', {'results': ['r' * 2000]})
+            times.append(_t.perf_counter() - started)
+            _t.sleep(0.002)
+        trim.join()
+        self.assertLessEqual(c.size()[1], 4 * 1024 * 1024)   # (the trim really ran)
+        times.sort()
+        self.assertLess(times[len(times) // 2], 0.010, times[-5:])
+        self.assertLess(times[-1], 0.025, times[-5:])
+
     def test_trimming_never_on_the_calling_thread(self):
         c = self.cache(max_entries=5)
         ran_on = []
