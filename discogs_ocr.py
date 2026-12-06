@@ -113,31 +113,40 @@ def scans_summary(scans: dict | None, merged: dict) -> str:
     return '; '.join(bits)
 
 
-# a matrix / runout code read off a disc's rings: a run of letters and digits, three digits at least
-_MATRIX_TOKEN = re.compile(r'\b(?=(?:[A-Za-z-]*\d){3})[A-Za-z0-9][A-Za-z0-9-]{4,}')
+# a matrix / runout code read off a disc's rings, as one looks: one token of 6 to 24 letters,
+# digits and dashes, two letters and four digits at least ("QDISS0201CDD-1", "GQCS-91470") - the
+# rings' OCR noise ("15", "A00", "Made in EU") is not one
+_MATRIX_TOKEN = re.compile(r'(?<![A-Za-z0-9-])[A-Za-z0-9][A-Za-z0-9-]{5,23}(?![A-Za-z0-9-])')
 
 
-def first_reading_codes(scans: dict | None, merged: dict | None) -> list[str]:
-    """The codes the first reading of the scans found: barcodes decoded or printed, catalogue
-    numbers printed, matrix codes read off the disc rings. [] when the scans were not read."""
+def _matrix_codes(text: str) -> list[str]:
+    return [t for t in _MATRIX_TOKEN.findall(text or '')
+            if sum(c.isalpha() for c in t) >= 2 and sum(c.isdigit() for c in t) >= 4]
+
+
+def first_reading_codes(scans: dict | None) -> list[str]:
+    """The codes the first reading found on the images themselves: barcodes decoded, barcodes
+    and catalogue numbers in the page text, spines and digit band, matrix codes off the disc
+    rings. Never the folder's documents (notes, .nfo, rip logs, PDFs): a code typed there proves
+    nothing of what the scans show. [] when the scans were not read."""
     if not scans or not scans.get('ok'):
         return []
     found = [str(b) for b in scans.get('ocr_barcodes') or ()]
-    text = (merged or {}).get('text') or ''
-    if text.strip():
+    text = '\n'.join(_txt(scans.get(k)) for k in ('page_text', 'spines', 'digits')).strip()
+    if text:
         codes = mc.codes_from_ocr_text(text)
         found += codes['barcodes'] + codes['catnos']
-    found += _MATRIX_TOKEN.findall(_txt(scans.get('rings')))
+    found += _matrix_codes(_txt(scans.get('rings')))
     return list(dict.fromkeys(found))
 
 
-def deep_reading_wanted(scans: dict | None, merged: dict | None) -> tuple[bool, str]:
+def deep_reading_wanted(scans: dict | None) -> tuple[bool, str]:
     """Whether the scans are read again, harder, after an undecided first reading: only when it
-    read no code at all (no barcode, catalogue number or matrix). Measured on 227 albums: the deep
+    read no code at all off the images (no barcode, catalogue number or matrix). Measured on 227 albums: the deep
     reading ran 42 times after a first reading that had read codes, and changed no verdict - the
     pressings those codes leave undecided are not told apart by more of the same print.
     Returns (wanted, why) - WHY is logged when it is not."""
-    codes = first_reading_codes(scans, merged)
+    codes = first_reading_codes(scans)
     if codes:
         return False, ('the first reading already read code(s) ' + ', '.join(codes[:4])
                        + (' ...' if len(codes) > 4 else '') + ': reading harder tells no more')

@@ -220,26 +220,39 @@ class DeepReadingOnlyWithoutCodes(unittest.TestCase):
         return out
 
     def test_skipped_when_a_barcode_was_decoded(self):
-        wanted, why = do.deep_reading_wanted(self.scans(ocr_barcodes=['5016583122102']), {'text': ''})
+        wanted, why = do.deep_reading_wanted(self.scans(ocr_barcodes=['5016583122102']))
         self.assertFalse(wanted)
         self.assertIn('5016583122102', why)
 
     def test_skipped_when_a_catalogue_number_or_barcode_was_printed(self):
-        self.assertFalse(do.deep_reading_wanted(self.scans(), {'text': 'Sony Records SRCS 7891 Made in Japan'})[0])
-        self.assertFalse(do.deep_reading_wanted(self.scans(), {'text': 'UPC 5016583122102'})[0])
+        self.assertFalse(do.deep_reading_wanted(self.scans(page_text='Sony Records SRCS 7891 Made in Japan'))[0])
+        self.assertFalse(do.deep_reading_wanted(self.scans(spines='UPC 5016583122102'))[0])
+        self.assertFalse(do.deep_reading_wanted(self.scans(digits='5 016583 122102'))[0])
 
     def test_skipped_when_a_matrix_was_read(self):
-        self.assertFalse(do.deep_reading_wanted(self.scans(rings='QDISS0201CDD-1 15 A00'), {'text': ''})[0])
+        self.assertFalse(do.deep_reading_wanted(self.scans(rings='QDISS0201CDD-1 15 A00'))[0])
+        self.assertFalse(do.deep_reading_wanted(self.scans(rings='Made in Japan GQCS-91470'))[0])
+
+    def test_ring_noise_is_no_matrix(self):
+        for noise in ('15 A00 Made in EU', 'ab12c 2003 xx-1', '123456', 'IFPI L042 abcd'):
+            self.assertTrue(do.deep_reading_wanted(self.scans(rings=noise))[0], noise)
+
+    def test_codes_only_in_the_folders_documents_do_not_count(self):
+        # (an .nfo / notes / rip log with a barcode and catalogue number: typed, not on the scans)
+        docs = 'Release info\nUPC: 5016583122102\nCat#: SRCS 7891\nMatrix: QDISS0201CDD-1'
+        wanted, why = do.deep_reading_wanted(self.scans(docs_text=docs, page_text='Thanks to everyone'))
+        self.assertTrue(wanted)
+        self.assertEqual(why, '')
 
     def test_run_when_no_code_was_read(self):
-        wanted, why = do.deep_reading_wanted(self.scans(rings='Made in EU'),
-                                             {'text': 'All songs written by the band. Thanks to everyone 1994'})
+        wanted, why = do.deep_reading_wanted(self.scans(rings='Made in EU',
+                                                        page_text='All songs written by the band. Thanks 1994'))
         self.assertTrue(wanted)
         self.assertEqual(why, '')
 
     def test_the_plugin_asks_before_reading_harder(self):
         src = (ROOT / '__init__.py').read_text()
-        gate = src.index('deep_reading_wanted(scans, merged)')
+        gate = src.index('deep_reading_wanted(scans)')
         self.assertLess(gate, src.index("_stage('reading your scans again, harder (OCR)')"))
         self.assertLess(gate, src.index('deep=True'))
 

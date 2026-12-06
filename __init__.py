@@ -1430,7 +1430,7 @@ def process_album(api, album, metadata, release) -> None:
         # answers are cached, so deciding again costs few requests)
         if verdict.get('status') in ('review', 'nomatch') and not verdict.get('ruled_out') \
                 and scans and scans.get('ok') and (scans.get('images') or extra):
-            wanted, why_not = deep_reading_wanted(scans, merged)
+            wanted, why_not = deep_reading_wanted(scans)
             if not wanted:
                 job['deep_skipped'] = why_not
                 return job
