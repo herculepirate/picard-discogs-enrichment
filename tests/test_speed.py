@@ -24,6 +24,7 @@ sys.path.insert(0, str(HERE))
 from mutagen.id3 import TIT2  # noqa: E402
 from mutagen.wave import WAVE  # noqa: E402
 
+import discogs_cache as dc  # noqa: E402
 import discogs_evidence as de  # noqa: E402
 import discogs_kind as dk  # noqa: E402
 import discogs_ocr as do  # noqa: E402
@@ -238,6 +239,224 @@ class DeepReadingOnlyWithoutCodes(unittest.TestCase):
         gate = src.index('deep_reading_wanted(scans, merged)')
         self.assertLess(gate, src.index("busy.stage('reading your scans again, harder (OCR)')"))
         self.assertLess(gate, src.index('deep=True'))
+
+
+TOKEN = 'sEcReTtOkEn123'
+
+
+def _client_module():
+    """discogs_client loaded with the plugin's own pure modules and stand-ins for Picard and Qt."""
+    class QTimer:
+        @staticmethod
+        def singleShot(_ms, fn):
+            fn()
+
+    class Attr:
+        HttpStatusCodeAttribute = 'status'
+    qtcore, qtnet = types.ModuleType('PyQt6.QtCore'), types.ModuleType('PyQt6.QtNetwork')
+    class QUrl(str):
+        def toString(self):
+            return str(self)
+    qtcore.QTimer, qtcore.QUrl = QTimer, QUrl
+    qtnet.QNetworkRequest = types.SimpleNamespace(Attribute=Attr)
+    ws = types.ModuleType('picard.webservice')
+    ws.WSRequest = lambda **kw: kw
+    pkg = types.ModuleType('cachepkg')
+    pkg.__path__ = [str(ROOT)]
+    stubs = {'PyQt6': types.ModuleType('PyQt6'), 'PyQt6.QtCore': qtcore, 'PyQt6.QtNetwork': qtnet,
+             'picard': types.ModuleType('picard'), 'picard.webservice': ws, 'cachepkg': pkg}
+    with mock.patch.dict(sys.modules, stubs):
+        import importlib
+        mod = importlib.import_module('cachepkg.discogs_client')
+    return mod
+
+
+class _Reply:
+    def __init__(self, status):
+        self.status = status
+
+    def attribute(self, _attr):
+        return self.status
+
+
+class DiscogsAnswersKeptOnDisk(unittest.TestCase):
+    """Discogs' answers outlive a restart (sqlite beside the OCR cache), each for its time,
+    bounded, never an error, never the token."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.file = self.dir / 'discogs-responses.sqlite'
+        self.now = [1_000_000.0]
+
+    def cache(self, **kw):
+        return dc.ResponseCache(self.file, clock=lambda: self.now[0], **kw)
+
+    def test_beside_the_ocr_cache(self):
+        import discogs_ocr_bridge as ob
+        self.assertEqual(dc.default_path().parent, ob.cache_file().parent)
+
+    def test_an_answer_outlives_a_restart(self):
+        c = self.cache()
+        self.assertTrue(c.put('/releases/1', {'id': 1}))
+        c.close()
+        again = self.cache()                    # (Picard restarted: a new cache, the same file)
+        self.assertEqual(again.get('/releases/1'), (True, 200, {'id': 1}))
+        self.assertIn('/releases/1', again)
+        self.assertNotIn('/releases/2', again)
+
+    def test_each_answer_for_its_time(self):
+        self.assertEqual(dc.ttl_for('/releases/1'), 30 * dc.DAY)
+        self.assertEqual(dc.ttl_for('/masters/7'), 30 * dc.DAY)
+        self.assertEqual(dc.ttl_for('/artists/3'), 30 * dc.DAY)
+        self.assertEqual(dc.ttl_for('/masters/7/versions?per_page=100&page=1'), 3 * dc.DAY)
+        self.assertEqual(dc.ttl_for('/database/search?type=release&barcode=1'), 3 * dc.DAY)
+        self.assertEqual(dc.ttl_for('/releases/1', 404), dc.DAY)
+        c = self.cache()
+        c.put('/database/search?q=x', {'results': []})
+        c.put('/releases/1', {'id': 1})
+        c.close()
+        self.now[0] += 4 * dc.DAY                # (a search is three days old: asked again)
+        c = self.cache()
+        self.assertFalse(c.get('/database/search?q=x')[0])
+        self.assertTrue(c.get('/releases/1')[0])
+        self.now[0] += 27 * dc.DAY
+        self.assertFalse(c.get('/releases/1')[0])   # (from memory too: expired)
+        self.assertFalse(self.cache().get('/releases/1')[0])
+
+    def test_errors_never_kept_a_not_found_for_a_day(self):
+        c = self.cache()
+        for status in (0, 401, 403, 429, 500, 502, 503):
+            self.assertFalse(c.put(f'/releases/{status}', {'message': 'x'}, status))
+            self.assertFalse(c.get(f'/releases/{status}')[0])
+        self.assertTrue(c.put('/releases/404', {'message': 'Release not found.'}, 404))
+        c.close()
+        self.assertEqual(self.cache().get('/releases/404'), (True, 404, None))
+        self.now[0] += dc.DAY + 1
+        self.assertFalse(self.cache().get('/releases/404')[0])
+
+    def test_bounded_least_recently_used_first(self):
+        c = self.cache(memory_entries=3, max_entries=10)
+        with mock.patch.object(dc, 'CHECK_EVERY', 1), mock.patch.object(dc, 'TOUCH_AFTER_S', 0):
+            for i in range(10):
+                self.now[0] += 1
+                c.put(f'/releases/{i}', {'id': i})
+            self.now[0] += 1
+            self.assertTrue(c.get('/releases/0')[0])        # (used again: kept)
+            self.now[0] += 1
+            c.put('/releases/10', {'id': 10})
+        self.assertLessEqual(len(c._memory), 3)
+        self.assertLessEqual(c.size()[0], 10)
+        fresh = self.cache()
+        self.assertTrue(fresh.get('/releases/0')[0])
+        self.assertTrue(fresh.get('/releases/10')[0])
+        self.assertFalse(fresh.get('/releases/1')[0])       # (the least recently used: gone)
+
+    def test_bounded_by_size(self):
+        c = self.cache(max_bytes=2000)
+        with mock.patch.object(dc, 'CHECK_EVERY', 1):
+            for i in range(20):
+                self.now[0] += 1
+                c.put(f'/releases/{i}', {'id': i, 'notes': 'x' * 300})
+        self.assertLessEqual(c.size()[1], 2000)
+        self.assertTrue(self.cache().get('/releases/19')[0])
+
+    def test_a_credential_is_never_a_key(self):
+        c = self.cache()
+        c.put('/releases/1', {'id': 1})
+        self.assertIsNone(dc.cacheable_key(f'/database/search?q=x&token={TOKEN}'))
+        self.assertFalse(c.put(f'/database/search?q=x&token={TOKEN}', {'results': []}))
+        c.close()
+        self.assertNotIn(TOKEN.encode(), self.file.read_bytes())
+
+    def test_a_corrupt_or_unusable_file_is_no_cache_never_an_error(self):
+        self.file.write_bytes(b'this is not a database' * 100)
+        c = self.cache()
+        self.assertTrue(c.put('/releases/1', {'id': 1}))     # (kept in memory)
+        self.assertEqual(c.get('/releases/1'), (True, 200, {'id': 1}))
+        self.assertFalse(c.get('/releases/2')[0])
+        c.clear()
+        blocked = dc.ResponseCache(self.dir / 'a-file' / 'below-a-file.sqlite')
+        (self.dir / 'a-file').write_text('')
+        self.assertTrue(blocked.put('/releases/1', {'id': 1}))
+        self.assertTrue(blocked.get('/releases/1')[0])
+
+    def test_used_from_two_threads(self):
+        c = self.cache()
+        errors = []
+
+        def work(n):
+            try:
+                for i in range(200):
+                    c.put(f'/releases/{n}-{i}', {'id': i})
+                    c.get(f'/releases/{n}-{i // 2}')
+            except Exception as exc:            # pragma: no cover
+                errors.append(exc)
+        threads = [threading.Thread(target=work, args=(n,)) for n in range(4)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertEqual(errors, [])
+        self.assertEqual(c.size()[0], 800)
+
+    def test_clear_cache_empties_the_disk_disable_does_not(self):
+        cl = _client_module()
+        cl._RESPONSE_CACHE = self.cache()
+        cl._RESPONSE_CACHE.put('/releases/1', {'id': 1})
+        cl.clear_cache(persistent=False)
+        self.assertTrue(self.cache().get('/releases/1')[0])
+        cl.clear_cache()
+        self.assertFalse(self.cache().get('/releases/1')[0])
+
+    def client(self, cl, sent):
+        webservice = types.SimpleNamespace(add_request=sent.append)
+        c = cl.DiscogsClient(webservice, TOKEN)
+        c.op = 'test'
+        return c
+
+    def test_the_client_after_a_restart_asks_discogs_no_more(self):
+        cl = _client_module()
+        cl._RESPONSE_CACHE = self.cache()
+        sent, got = [], []
+        c = self.client(cl, sent)
+        c._get('/releases/1', lambda d, r, e: got.append((d, e)))
+        c._get('/releases/2', lambda d, r, e: got.append((d, e)))
+        c._get('/releases/3', lambda d, r, e: got.append((d, e)))
+        self.assertEqual(len(sent), 3)
+        self.assertIn(TOKEN, sent[0]['headers']['Authorization'])
+        sent[0]['handler']({'id': 1}, _Reply(200), None)
+        sent[1]['handler'](None, _Reply(404), 'not found')
+        sent[2]['handler'](None, _Reply(503), 'busy')
+        cl._RESPONSE_CACHE.close()
+        # restart
+        cl._RESPONSE_CACHE = self.cache()
+        sent2, got2 = [], []
+        c = self.client(cl, sent2)
+        c._get('/releases/1', lambda d, r, e: got2.append((d, r, e)))
+        c._get('/releases/2', lambda d, r, e: got2.append((d, r, e)))
+        c._get('/releases/3', lambda d, r, e: got2.append((d, r, e)))
+        self.assertEqual(len(sent2), 1)                       # (only the one Discogs was busy for)
+        self.assertEqual(sent2[0]['url'], 'https://api.discogs.com/releases/3')
+        self.assertEqual(got2[0], ({'id': 1}, None, None))
+        self.assertIsNone(got2[1][0])
+        self.assertTrue(got2[1][2])                            # (a "not found": still an error)
+        self.assertEqual(got2[1][1].attribute('status'), 404)  # (read as one: Discogs is not busy)
+        cl._RESPONSE_CACHE.close()
+        self.assertNotIn(TOKEN.encode(), self.file.read_bytes())
+        for f in self.dir.iterdir():
+            self.assertNotIn(TOKEN.encode(), f.read_bytes())
+
+    def test_the_use_cache_option_is_honoured(self):
+        cl = _client_module()
+        cl._RESPONSE_CACHE = self.cache()
+        cl._RESPONSE_CACHE.put('/releases/1', {'id': 1})
+        sent = []
+        with mock.patch.object(cl, 'settings', {'use_cache': False}):
+            c = self.client(cl, sent)
+            c._get('/releases/1', lambda d, r, e: None)
+            sent[0]['handler']({'id': 1, 'fresh': True}, _Reply(200), None)
+        self.assertEqual(len(sent), 1)
+        self.assertEqual(cl._RESPONSE_CACHE.get('/releases/1')[2], {'id': 1})   # (not stored)
 
 
 class _Handler(http.server.BaseHTTPRequestHandler):

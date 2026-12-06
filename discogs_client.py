@@ -19,6 +19,7 @@ from PyQt6.QtCore import QTimer, QUrl
 from PyQt6.QtNetwork import QNetworkRequest
 
 from .discogs_runtime import log, settings
+from .discogs_cache import ResponseCache, default_path as default_cache_path
 
 from .discogs_logging import plugin_log, timed
 from . import discogs_activity as activity
@@ -39,9 +40,21 @@ USER_AGENT = 'PicardDiscogsEnrichment/0.17.34 +https://github.com/herculepirate/
 # Process-wide response cache. Tagging a box set, re-running a lookup, or
 # fetching cover art for a release already tagged all hit the same few
 # endpoints repeatedly. Discogs allows 60 requests/minute, so avoiding
-# repeats is the single cheapest way to stay under the limit.
-_RESPONSE_CACHE: dict = {}
-_CACHE_LIMIT = 256
+# repeats is the single cheapest way to stay under the limit. Kept on disk
+# (discogs_cache): about half of a session's requests repeat an earlier one's.
+_RESPONSE_CACHE = ResponseCache(default_cache_path(), log=log)
+
+
+class _CachedReply:
+    """Stands in for the QNetworkReply of an answer served from the cache (its status only)."""
+
+    def __init__(self, status: int) -> None:
+        self._status = status
+
+    def attribute(self, attribute):
+        if attribute == QNetworkRequest.Attribute.HttpStatusCodeAttribute:
+            return self._status
+        return None
 
 
 # Discogs artist id -> {'mbid', 'name', 'sort'} or None (no MusicBrainz artist links to it)
@@ -49,9 +62,14 @@ _ARTIST_MBID_CACHE: dict = {}
 _ARTIST_LOOKUP_TIMEOUT_MS = 30000
 
 
-def clear_cache() -> None:
-    """Drop everything cached. Exposed so a user can force fresh data."""
-    _RESPONSE_CACHE.clear()
+def clear_cache(persistent: bool = True) -> None:
+    """Drop everything cached. Exposed so a user can force fresh data. PERSISTENT False (the
+    plugin disabled, or updated): only what is in memory - the answers on disk stay."""
+    if persistent:
+        _RESPONSE_CACHE.clear()
+    else:
+        _RESPONSE_CACHE.forget_memory()
+        _RESPONSE_CACHE.close()
     _ARTIST_MBID_CACHE.clear()
 
 
@@ -143,7 +161,8 @@ class DiscogsClient:
         album = getattr(self, 'album', None)
         if album is not None:
             handler = activity.wrap(album, 'asking Discogs', handler, getattr(self, 'album_title', ''))
-        if use_cache and path in _RESPONSE_CACHE:
+        found, status, document = _RESPONSE_CACHE.get(path) if use_cache else (False, 0, None)
+        if found:
             plugin_log.request(op, 'Discogs', path, cached=True)
             log.debug('Discogs Enrichment: cache hit for %s', path)
             # Deliver on the next event-loop turn, exactly like a live reply.
@@ -152,8 +171,12 @@ class DiscogsClient:
             # generator, and a provider that calls next_in_queue() from
             # inside queue_images() gets "generator already executing" and
             # stalls the album's whole cover art pipeline.
-            document = _RESPONSE_CACHE[path]
-            QTimer.singleShot(0, lambda: self._never_raise(handler)(document, None, None))
+            if status == 200:
+                QTimer.singleShot(0, lambda: self._never_raise(handler)(document, None, None))
+            else:                                   # (a "not found" kept: an error, as it came)
+                reply = _CachedReply(status)
+                QTimer.singleShot(0, lambda: self._never_raise(handler)(
+                    None, reply, f'HTTP {status} (cached)'))
             return
 
         url = QUrl(f'https://{DISCOGS_HOST}{path}')
@@ -162,13 +185,13 @@ class DiscogsClient:
 
         def _caching_handler(document, reply, error):
             clock.__exit__()
+            status = 0
+            try:
+                status = int(reply.attribute(
+                    QNetworkRequest.Attribute.HttpStatusCodeAttribute) or 0) if reply else 0
+            except Exception:
+                pass
             if error:
-                status = ''
-                try:
-                    status = reply.attribute(
-                        QNetworkRequest.Attribute.HttpStatusCodeAttribute) if reply else ''
-                except Exception:
-                    pass
                 plugin_log.response(op, 'Discogs', ok=False,
                                     detail=f'HTTP {status}: {error}',
                                     seconds=clock.seconds)
@@ -183,10 +206,11 @@ class DiscogsClient:
                         shape += f' | keys: {sorted(document)[:12]}'
                 plugin_log.response(op, 'Discogs', ok=True, detail=shape,
                                     seconds=clock.seconds)
+            # (kept: an answer, or a "not found"; never an error - no answer, 429, 5xx, 401/403)
             if use_cache and not error and isinstance(document, dict):
-                if len(_RESPONSE_CACHE) >= _CACHE_LIMIT:
-                    _RESPONSE_CACHE.clear()
-                _RESPONSE_CACHE[path] = document
+                _RESPONSE_CACHE.put(path, document, 200)
+            elif use_cache and error and status == 404:
+                _RESPONSE_CACHE.put(path, None, 404)
             handler(document, reply, error)
 
         request = WSRequest(

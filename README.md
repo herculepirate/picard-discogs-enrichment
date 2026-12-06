@@ -499,7 +499,11 @@ When your copy says nothing of its pressing, the plugin behaves as before: the
 MusicBrainz link, or a search by MusicBrainz's barcode and catalogue number.
 
 An automatic look-up makes at most 15 Discogs requests (searches and
-releases; repeats come from the cache). Picard sends them one a second, which
+releases; repeats come from the cache, which is kept on disk beside the OCR
+cache, `discogs-responses.sqlite`: releases, masters and artists for 30 days,
+searches and a master's versions for 3, a "not found" for a day, errors never;
+at most 200 MB, the least recently used dropped first; Options → Clear cache
+empties it). Picard sends them one a second, which
 is Discogs' limit, and albums are looked up one at a time on the plugin's own
 thread, so a large batch takes a while but never slows Picard down. The
 troubleshooting log (detailed) lists every candidate with its score and clues.
@@ -545,8 +549,9 @@ the Flatpak). A page tesseract reads poorly as a whole (a busy back cover:
 a barcode, a grey panel, columns of credits) is read again in tiles, smoothed
 and enlarged, for its small print — the copyright line at its foot. Cover
 art embedded in your audio files is read as a scan. When that first reading
-leaves the pressing undecided, everything is read again, harder (see above),
-and cached too. A barcode
+leaves the pressing undecided and read no code at all (no barcode, catalogue
+number or matrix), everything is read again, harder (see above), and cached
+too; when it read codes, reading harder tells no more and is skipped. A barcode
 decoded off a scan is your copy's own, as a tag would be; the codes printed on the scans are searched too, and the page text is
 scored against every candidate. Nothing is sent anywhere.
 

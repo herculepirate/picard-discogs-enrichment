@@ -2433,7 +2433,8 @@ class DiscogsOptionsPage(OptionsPage):
             'claimed twice.')
         self.use_cache_checkbox = QtWidgets.QCheckBox('Reuse Discogs responses', self)
         self.use_cache_checkbox.setToolTip(
-            'Avoids refetching the same release. Discogs allows 60 requests a minute.')
+            'Avoids refetching the same release, across restarts too (kept on disk for up to\n'
+            '30 days; Clear cache empties it). Discogs allows 60 requests a minute.')
         self.split_collab_checkbox = QtWidgets.QCheckBox(
             'Write collaborations as one artist name per artist', self)
         self.split_collab_checkbox.setToolTip(
@@ -3904,11 +3905,12 @@ def enable(api) -> None:
 
 def disable() -> None:
     """Called when the plugin is disabled. Picard removes the registrations
-    itself; this just drops the api reference and the response cache so a
-    disable/enable cycle starts clean rather than serving stale releases.
+    itself; this just drops the api reference and the in-memory caches. The
+    Discogs answers on disk stay (each expires on its own; Clear cache empties
+    them): Picard disables the plugin to update it too.
     """
     try:
-        clear_cache()
+        clear_cache(persistent=False)   # (the answers on disk stay: an update disables the plugin)
     except Exception:
         pass
     try:
