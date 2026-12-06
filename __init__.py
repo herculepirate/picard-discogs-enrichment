@@ -114,6 +114,7 @@ from . import discogs_activity as activity
 from . import discogs_busy_ui as busy_ui
 from .discogs_ocr_bridge import OcrBridge, embedded_dir, partial_message, unavailable_message
 from . import discogs_mapping as _dm
+from . import discogs_mb_credits as mb_credits
 from .tm_readers import mb_linked_discogs_ids, reading as _reading_once
 from .discogs_picker_dialog import DiscogsPickerDialog
 from .discogs_preview_dialog import DiscogsPreviewDialog
@@ -1501,21 +1502,17 @@ def process_album(api, album, metadata, release) -> None:
         pool), mapped as Picard maps a release's own: added to every one of the album's tags."""
         if not pool:
             return
-        try:
-            from picard.mbjson import _relations_to_metadata
-            from picard.metadata import Metadata
-        except Exception:
-            return
+        # (CRD-5: TagMender's role table - Picard's roles and those it leaves out)
+        name_of = mb_credits.picard_name_of(_picard_config(get_api()))
         added = {}
         for rels in pool:
-            one = Metadata()
             try:
-                _relations_to_metadata(list(rels), one, entity='release')
+                one = mb_credits.release_credits(list(rels), name_of)
             except Exception:
                 log.debug('Discogs Enrichment: a MusicBrainz release\'s credits not mapped', exc_info=True)
                 continue
-            for k in one.keys():
-                for v in one.getall(k):
+            for k, values in one.items():
+                for v in values:
                     if v not in added.setdefault(k, []):
                         added[k].append(v)
         if not added:
@@ -2277,6 +2274,12 @@ class DiscogsOptionsPage(OptionsPage):
         token_row.addWidget(self.token_field, 1)
         layout.addLayout(token_row)
 
+        # CRD-5: Picard's relationship settings decide which MusicBrainz credits there are
+        self.relations_note = QtWidgets.QLabel('', self)
+        self.relations_note.setWordWrap(True)
+        self.relations_note.setVisible(False)
+        layout.addWidget(self.relations_note)
+
         # --- tag source -------------------------------------------------
         layout.addWidget(_section_label(self, 'Tag source'))
         self.mode_group = QtWidgets.QButtonGroup(self)
@@ -2847,6 +2850,9 @@ class DiscogsOptionsPage(OptionsPage):
     def load(self):
         s = settings
         self.token_field.setText(s['token'])
+        note = mb_credits.relationship_warning(*relationship_settings(get_api()))
+        self.relations_note.setText(f'<b>Credits:</b> {note}' if note else '')
+        self.relations_note.setVisible(bool(note))
         mode = s['merge_mode'] or MODE_COMBINE
         if mode == MODE_DISCOGS_ONLY:
             self.discogs_only_radio.setChecked(True)
@@ -3822,6 +3828,44 @@ def split_album_collaborations(api, album, metadata, release_node) -> None:
     _split_collaborations(metadata, 'mb-album')
 
 
+def _picard_config(api):
+    try:
+        return api.global_config
+    except Exception:
+        return None
+
+
+def mb_release_credits(api, album, metadata, release_node) -> None:
+    """CRD-5: the release's credits Picard leaves out (mastering, liner notes, design,
+    photography, (P), (C) ...), from the relationships Picard fetched: before the tracks are
+    made, so each track has them too."""
+    try:
+        add = mb_credits.release_extras(release_node, mb_credits.picard_name_of(_picard_config(api)))
+        mb_credits.add_to(metadata, add)
+    except Exception:
+        log.debug('Discogs Enrichment: the release\'s MusicBrainz credits not mapped', exc_info=True)
+
+
+def mb_track_credits(api, track, metadata, track_node, release_node=None) -> None:
+    """CRD-5: a track's credits Picard leaves out (recording and mastering engineers, ISWC,
+    publisher, movement, where and when recorded ...), from its recording's and works'
+    relationships Picard fetched (no request of its own)."""
+    try:
+        add = mb_credits.track_extras(track_node, mb_credits.picard_name_of(_picard_config(api)))
+        mb_credits.add_to(metadata, add)
+    except Exception:
+        log.debug('Discogs Enrichment: a track\'s MusicBrainz credits not mapped', exc_info=True)
+
+
+def relationship_settings(api) -> tuple:
+    """(release_ars, track_ars): Picard's own settings, read through its config API."""
+    cfg = _picard_config(api)
+    try:
+        return bool(cfg.setting['release_ars']), bool(cfg.setting['track_ars'])
+    except Exception:
+        return True, True
+
+
 def split_track_collaborations(api, track, metadata, track_node, release_node=None) -> None:
     _split_collaborations(metadata, 'mb-track')
 
@@ -3898,6 +3942,13 @@ def enable(api) -> None:
     # Discogs lookup starts from the already-split names.
     api.register_album_metadata_processor(split_album_collaborations, priority=100)
     api.register_track_metadata_processor(split_track_collaborations, priority=100)
+    # CRD-5: every MusicBrainz credit, as TagMender writes it (tm_credits_map), from what
+    # Picard fetched - before the Discogs lookup, which merges with them
+    api.register_album_metadata_processor(mb_release_credits, priority=95)
+    api.register_track_metadata_processor(mb_track_credits, priority=95)
+    warning = mb_credits.relationship_warning(*relationship_settings(api))
+    if warning:
+        log.warning('Discogs Enrichment: %s', warning)
     api.register_track_metadata_processor(english_track_names, priority=90)
     api.register_album_metadata_processor(process_album)
     # Closes the race between the asynchronous Discogs reply and Picard
