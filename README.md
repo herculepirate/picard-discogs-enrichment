@@ -500,13 +500,15 @@ MusicBrainz link, or a search by MusicBrainz's barcode and catalogue number.
 
 An automatic look-up makes at most 15 Discogs requests (searches and
 releases; repeats come from the cache, which is kept on disk beside the OCR
-cache, `discogs-responses.sqlite`: releases, masters and artists for 30 days,
-searches and a master's versions for 3, a "not found" for a day, errors never;
-at most 200 MB, the least recently used dropped first; Options → Clear cache
-empties it). Picard sends them one a second, which
+cache, `discogs-responses.sqlite`: releases, masters and artists for 7 days,
+searches and a master's versions for 1, a "not found" for a day, errors never;
+at most 200 MB, the least recently used dropped first). Picard sends them one a second, which
 is Discogs' limit, and albums are looked up one at a time on the plugin's own
 thread, so a large batch takes a while but never slows Picard down. The
 troubleshooting log (detailed) lists every candidate with its score and clues.
+
+Discogs' answers are reused for up to 7 days, across restarts; Options →
+Clear cache forgets them all.
 
 **Search Discogs…** is pre-filled with your copy's barcode, catalogue number
 and pressing year.

@@ -323,21 +323,21 @@ class DiscogsAnswersKeptOnDisk(unittest.TestCase):
         self.assertNotIn('/releases/2', again)
 
     def test_each_answer_for_its_time(self):
-        self.assertEqual(dc.ttl_for('/releases/1'), 30 * dc.DAY)
-        self.assertEqual(dc.ttl_for('/masters/7'), 30 * dc.DAY)
-        self.assertEqual(dc.ttl_for('/artists/3'), 30 * dc.DAY)
-        self.assertEqual(dc.ttl_for('/masters/7/versions?per_page=100&page=1'), 3 * dc.DAY)
-        self.assertEqual(dc.ttl_for('/database/search?type=release&barcode=1'), 3 * dc.DAY)
+        self.assertEqual(dc.ttl_for('/releases/1'), 7 * dc.DAY)
+        self.assertEqual(dc.ttl_for('/masters/7'), 7 * dc.DAY)
+        self.assertEqual(dc.ttl_for('/artists/3'), 7 * dc.DAY)
+        self.assertEqual(dc.ttl_for('/masters/7/versions?per_page=100&page=1'), dc.DAY)
+        self.assertEqual(dc.ttl_for('/database/search?type=release&barcode=1'), dc.DAY)
         self.assertEqual(dc.ttl_for('/releases/1', 404), dc.DAY)
         c = self.cache()
         c.put('/database/search?q=x', {'results': []})
         c.put('/releases/1', {'id': 1})
         c.close()
-        self.now[0] += 4 * dc.DAY                # (a search is three days old: asked again)
+        self.now[0] += 2 * dc.DAY                # (a search is two days old: asked again)
         c = self.cache()
         self.assertFalse(c.get('/database/search?q=x')[0])
         self.assertTrue(c.get('/releases/1')[0])
-        self.now[0] += 27 * dc.DAY
+        self.now[0] += 6 * dc.DAY
         self.assertFalse(c.get('/releases/1')[0])   # (from memory too: expired)
         self.assertFalse(self.cache().get('/releases/1')[0])
 

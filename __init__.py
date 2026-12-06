@@ -2461,7 +2461,7 @@ class DiscogsOptionsPage(OptionsPage):
         self.use_cache_checkbox = QtWidgets.QCheckBox('Reuse Discogs responses', self)
         self.use_cache_checkbox.setToolTip(
             'Avoids refetching the same release, across restarts too (kept on disk for up to\n'
-            '30 days; Clear cache empties it). Discogs allows 60 requests a minute.')
+            '7 days; Clear cache forgets them). Discogs allows 60 requests a minute.')
         self.split_collab_checkbox = QtWidgets.QCheckBox(
             'Write collaborations as one artist name per artist', self)
         self.split_collab_checkbox.setToolTip(

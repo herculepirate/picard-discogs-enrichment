@@ -33,8 +33,8 @@ from pathlib import Path
 from typing import Any
 
 DAY = 24 * 3600
-TTL_LONG = 30 * DAY          # a release, a master, an artist
-TTL_SHORT = 3 * DAY          # a search, a master's versions
+TTL_LONG = 7 * DAY           # a release, a master, an artist
+TTL_SHORT = 1 * DAY          # a search, a master's versions
 TTL_NOT_FOUND = 1 * DAY      # a 404
 MEMORY_ENTRIES = 512
 MAX_ENTRIES = 200_000
