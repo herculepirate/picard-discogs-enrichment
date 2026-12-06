@@ -7,6 +7,7 @@ Run: python3 tests/test_speed.py"""
 import http.server
 import importlib.util
 import json
+import sqlite3
 import sys
 import tempfile
 import threading
@@ -353,14 +354,15 @@ class DiscogsAnswersKeptOnDisk(unittest.TestCase):
 
     def test_bounded_least_recently_used_first(self):
         c = self.cache(memory_entries=3, max_entries=10)
-        with mock.patch.object(dc, 'CHECK_EVERY', 1), mock.patch.object(dc, 'TOUCH_AFTER_S', 0):
-            for i in range(10):
-                self.now[0] += 1
-                c.put(f'/releases/{i}', {'id': i})
+        for i in range(10):
             self.now[0] += 1
-            self.assertTrue(c.get('/releases/0')[0])        # (used again: kept)
-            self.now[0] += 1
-            c.put('/releases/10', {'id': 10})
+            c.put(f'/releases/{i}', {'id': i})
+        self.now[0] += 1
+        self.assertTrue(c.get('/releases/0')[0])        # (used again: kept)
+        self.now[0] += 1
+        c.put('/releases/10', {'id': 10})
+        self.assertEqual(c.size()[0], 11)               # (stores never trim: maintain() does)
+        c.maintain()
         self.assertLessEqual(len(c._memory), 3)
         self.assertLessEqual(c.size()[0], 10)
         fresh = self.cache()
@@ -370,10 +372,12 @@ class DiscogsAnswersKeptOnDisk(unittest.TestCase):
 
     def test_bounded_by_size(self):
         c = self.cache(max_bytes=2000)
-        with mock.patch.object(dc, 'CHECK_EVERY', 1):
+        with mock.patch.object(dc, 'CHECK_EVERY', 5):
             for i in range(20):
                 self.now[0] += 1
                 c.put(f'/releases/{i}', {'id': i, 'notes': 'x' * 300})
+            c.wait_idle()
+        c.maintain()
         self.assertLessEqual(c.size()[1], 2000)
         self.assertTrue(self.cache().get('/releases/19')[0])
 
@@ -401,11 +405,15 @@ class DiscogsAnswersKeptOnDisk(unittest.TestCase):
         c = self.cache()
         errors = []
 
+        c.put('/releases/0-0', {'id': 0})          # (the file made before the threads start)
+
         def work(n):
+            # (as in Picard: answers stored on one thread - the main one - looked up from others)
             try:
-                for i in range(200):
-                    c.put(f'/releases/{n}-{i}', {'id': i})
-                    c.get(f'/releases/{n}-{i // 2}')
+                for i in range(400):
+                    if n == 0:
+                        c.put(f'/releases/0-{i}', {'id': i})
+                    c.get(f'/releases/0-{i // 2}')
             except Exception as exc:            # pragma: no cover
                 errors.append(exc)
         threads = [threading.Thread(target=work, args=(n,)) for n in range(4)]
@@ -414,7 +422,67 @@ class DiscogsAnswersKeptOnDisk(unittest.TestCase):
         for t in threads:
             t.join()
         self.assertEqual(errors, [])
-        self.assertEqual(c.size()[0], 800)
+        c.wait_idle()
+        self.assertEqual(c.size()[0], 400)
+        self.assertEqual(self.cache().get('/releases/0-399'), (True, 200, {'id': 399}))
+
+    def big_file(self, rows=2000, body=30_000):
+        """A cache file of ROWS answers of BODY bytes each (60 MB by default)."""
+        c = self.cache()
+        c.put('/releases/seed', {'id': 0})
+        db = sqlite3.connect(str(self.file))
+        text = json.dumps({'notes': 'x' * body})
+        db.executemany('INSERT INTO answers (key, status, expires, used, size, body) VALUES (?, 200, ?, ?, ?, ?)',
+                       [(f'/releases/{i}', self.now[0] + dc.DAY, self.now[0] - i, len(text), text)
+                        for i in range(rows)])
+        db.commit()
+        db.close()
+        c.close()
+
+    def test_the_main_thread_stays_quick_on_a_big_file(self):
+        import time as _t
+        self.big_file()
+        c = self.cache()
+        c.get('/releases/warm')                          # (the connection opened)
+        slow = []
+        body = {'notes': 'y' * 30_000}
+        with mock.patch.object(c, 'maintain') as maintain:
+            for i in range(60):
+                started = _t.perf_counter()
+                c.put(f'/database/search?q={i}', body)
+                c.get(f'/releases/{i * 30}')
+                slow.append(_t.perf_counter() - started)
+        slow.sort()
+        self.assertLess(slow[len(slow) // 2], 0.010, slow)
+        self.assertLess(slow[-1], 0.050, slow)
+        maintain.assert_not_called()                     # (60 stores: under CHECK_EVERY)
+
+    def test_trimming_never_on_the_calling_thread(self):
+        c = self.cache(max_entries=5)
+        ran_on = []
+        real = c.maintain
+        with mock.patch.object(dc, 'CHECK_EVERY', 3), \
+                mock.patch.object(c, 'maintain', lambda: (ran_on.append(threading.current_thread()), real())):
+            c._maintaining = None
+            for i in range(9):
+                c.put(f'/releases/{i}', {'id': i})
+                c.wait_idle()
+        self.assertTrue(ran_on)
+        self.assertNotIn(threading.current_thread(), ran_on)
+        self.assertLessEqual(c.size()[0], 5 + 3)
+
+    def test_clear_removes_the_file_at_once(self):
+        import time as _t
+        self.big_file()
+        c = self.cache()
+        self.assertTrue(c.get('/releases/1')[0])
+        started = _t.perf_counter()
+        c.clear()
+        self.assertLess(_t.perf_counter() - started, 0.1)
+        self.assertFalse(c.get('/releases/1')[0])
+        self.assertTrue(c.put('/releases/2', {'id': 2}))
+        self.assertEqual(self.cache().get('/releases/2'), (True, 200, {'id': 2}))
+        self.assertEqual(self.cache().size()[0], 1)
 
     def test_clear_cache_empties_the_disk_disable_does_not(self):
         cl = _client_module()
