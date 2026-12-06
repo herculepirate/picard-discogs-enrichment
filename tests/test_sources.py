@@ -427,7 +427,7 @@ class CreditRoles(unittest.TestCase):
             ('Kim Strings', 'Strings [Section]'))]
         got = dm.extract_credits(credits)
         self.assertEqual(sorted(k for k in got if k.startswith('performer:')),
-                         ['performer:drums', 'performer:lead vocals', 'performer:programmed by', 'performer:strings'])
+                         ['performer:drums', 'performer:lead vocals', 'performer:programming', 'performer:strings'])
         self.assertEqual(got['producer'], ['Ann Exec'])
         self.assertEqual(got['writer'], ['Ben Schneider'])
         self.assertIn('discogs_credit_management', got)

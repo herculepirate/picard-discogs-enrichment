@@ -36,6 +36,15 @@ try:                                   # inside Picard: part of the plugin packa
     from .discogs_countries import country_code
 except ImportError:                    # loaded on its own (tests, batch tools)
     from discogs_countries import country_code
+# CRD-5: the credit role tables, one module for both products (TagMender's credits_map.py,
+# vendored in the plugin as tm_credits_map.py)
+try:                                   # inside Picard: part of the plugin package
+    from . import tm_credits_map as credits_map
+except ImportError:
+    try:                               # TagMender (its own module)
+        import credits_map
+    except ImportError:                # the plugin's files loaded on their own (its tests)
+        import tm_credits_map as credits_map
 
 # Fields Picard/MusicBrainz already owns by default. Whether Discogs is
 # allowed to touch them (and how) is controlled by the merge mode — see
@@ -112,84 +121,21 @@ def _slugify(text: str) -> str:
     """Turn a free-text Discogs role/company-type string into a safe tag
     name suffix, e.g. "Mastered At" -> "mastered_at".
     """
-    slug = re.sub(r'[^a-z0-9]+', '_', text.strip().lower())
-    return slug.strip('_')
+    return credits_map.slugify(text)
 
 
-# Discogs `extraartists[].role` strings (lowercased, trimmed) that map onto
-# real Picard/MusicBrainz credit tags. Not exhaustive — anything not found
-# here is assumed to be a performance/instrument credit (see
-# extract_credits() below) and goes to performer:<role>, since that's the
-# most common remaining category (Bass Guitar, Drums, Vocals, ...).
-CREDIT_ROLE_TO_TAG = {
-    'producer': 'producer',
-    'co-producer': 'producer',
-    'executive producer': 'producer',
-    'engineer': 'engineer',
-    'recorded by': 'engineer',
-    'recording engineer': 'engineer',
-    'mastered by': 'engineer',
-    'mastering engineer': 'engineer',
-    'mixed by': 'mixer',
-    'remix': 'remixer',
-    'remixed by': 'remixer',
-    'arranged by': 'arranger',
-    'orchestrated by': 'arranger',
-    'conductor': 'conductor',
-    'conducted by': 'conductor',
-    'lyrics by': 'lyricist',
-    'words by': 'lyricist',
-    'music by': 'composer',
-    'composed by': 'composer',
-    'written-by': 'writer',
-    'written by': 'writer',
-    'songwriter': 'writer',
-    'remastered by': 'engineer',
-    'directed by': 'director',
-    'dj mix': 'djmixer',
-}
-
-# Roles that are real credits but not performances and have no Picard/MB
-# tag equivalent — these go to discogs_credit_<slug> instead of
-# performer:<role>, since "performer: design" would be misleading.
-NON_PERFORMANCE_ROLES = {
-    'design', 'artwork', 'artwork by', 'photography', 'photography by',
-    'liner notes', 'package', 'coordinator', 'layout', 'illustration',
-    'illustrations', 'sleeve notes', 'art direction', 'graphic design',
-    'lacquer cut by',
-    # ORG-1 (2026-12-02): jobs, not performances (Discogs credits them beside the players: 564
-    # releases of a library check's "performer:management", 172 "performer:cover")
-    'management', 'a&r', 'cover', 'technician', 'booking', 'other', 'painting', 'legal',
-    'sleeve', 'graphics', 'public relations', 'design concept', 'crew', 'research',
-    'typography', 'lighting', 'contractor', 'promotion', 'concept', 'liner notes by',
-    'photography by', 'artwork by', 'translated by', 'text by', 'edited by', 'compiled by',
-    'adapted by', 'concept by', 'supervised by', 'logo', 'styling', 'stylist', 'make-up',
-    'hair', 'copyist', 'transcription by', 'mastering', 'lacquer cut', 'calligraphy', 'model',
-    'editor', 'authoring', 'consultant', 'equipment', 'drawing', 'administrator', 'assemblage',
-    'cinematographer', 'tape op', 'grip', 'marketing', 'cameraman', 'cgi artist',
-    'director of photography', 'realization',
-}
-# a role ending so is a job too ("Product Manager", "Creative Director", "Recording Supervisor",
-# "Reissue Producer"; "... By" but who performed or programmed: their performance)
-_JOB_ENDINGS = (' manager', ' director', ' supervisor', ' coordinator', ' producer', ' by', ' assistant',
-                ' editor', ' designer', ' technician', ' operator', ' consultant')
-_PERFORMED = {'performed by', 'programmed by', 'played by', 'sung by', 'vocals by'}
+# CRD-5: Discogs `extraartists[].role` strings that map onto Picard/MusicBrainz credit tags,
+# the jobs (discogs_credit_<job>) and the instrument names: credits_map's tables, shared
+# with MusicBrainz's role table. Anything else is a performance: performer:<instrument>.
+CREDIT_ROLE_TO_TAG = credits_map.DISCOGS_ROLE_TO_TAG
+NON_PERFORMANCE_ROLES = credits_map.DISCOGS_JOB_ROLES
 
 
 def _role_tag(role: str) -> str:
-    """ORG-1: the tag a Discogs credit role goes to: a Picard tag (producer, engineer, writer...),
-    discogs_credit_<role> for a job, else performer:<role>. Discogs hyphenates some roles
-    ("Written-By", "Executive-Producer"): read as spaces; a "(...)" qualifier is not part of
-    the role's ending ("Adapted By (Text)")."""
-    low = role.lower()
-    spaced = re.sub(r'\s*\([^)]*\)', '', low.replace('-', ' ')).strip()
-    for k in (low, spaced):
-        if k in CREDIT_ROLE_TO_TAG:
-            return CREDIT_ROLE_TO_TAG[k]
-    if low in NON_PERFORMANCE_ROLES or spaced in NON_PERFORMANCE_ROLES or (
-            spaced not in _PERFORMED and spaced.endswith(_JOB_ENDINGS)):
-        return f'discogs_credit_{_slugify(role)}'
-    return f'performer:{low}'
+    """ORG-1 / CRD-5: the tag a Discogs credit role goes to (credits_map.discogs_role_tag): a
+    Picard tag (producer, engineer, writer...), discogs_credit_<job> for a job, else
+    performer:<instrument, as MusicBrainz names it>."""
+    return credits_map.discogs_role_tag(role)
 
 # Discogs `companies[].entity_type_name` -> discogs_company_<slug> suffix.
 # Falls back to a slugified version of the raw entity_type_name for
