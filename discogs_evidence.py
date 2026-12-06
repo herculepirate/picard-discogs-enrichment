@@ -92,7 +92,11 @@ def read_copy(loc: Location) -> dict[str, Any]:
 class FolderReading:
     """One album's folder read once (it may be on a network share): read() gives each caller
     its own copy of read_copy's answer (deciding marks the album it reads), kind() the copy
-    worker's copy_kind answer when it was for the same folder (else it is worked out here)."""
+    worker's copy_kind answer when it was for the same folder (else it is worked out here).
+
+    A snapshot for one album's evidence job, made when the job starts: a file added to or
+    changed in the folder while the job runs (minutes, behind the OCR) is not seen by this job -
+    the next look-up of the album reads the folder afresh. Never keep one beyond its job."""
 
     def __init__(self, loc: Location, known_kind: tuple | None = None) -> None:
         self.loc = loc
