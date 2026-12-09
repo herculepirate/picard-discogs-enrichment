@@ -58,12 +58,14 @@ MODULES = {
     "marks": "marks.py",
     "plan": "plan.py",
     "mbt": "mb_tags.py",
+    "decide": "decide.py",
 }
 # other spellings of the same modules in TagMender's imports
 ALIASES = {"exclusions": "ex", "match_albums": "ma", "engine": "engine", "tagio": "tagio",
            "companions": "companions", "ocr_order": "ocr_order", "web_tag": "web",
            "compilations": "comp", "classical": "cls", "naming": "naming", "vinylrip": "vinylrip",
-           "marks": "marks", "plan": "plan", "mb_tags": "mbt"}
+           "marks": "marks", "plan": "plan", "mb_tags": "mbt",
+           "decide": "decide"}
 
 # what the plugin calls (through discogs_evidence.py); everything they reach comes along
 ROOTS = {
@@ -229,12 +231,17 @@ class Module:
         self.tree = ast.parse(self.src)
         self.top: dict[str, list[ast.stmt]] = {}
         self.imports: dict[str, str] = {}        # local name -> module alias it stands for
+        self.reexports: dict[str, tuple[str, str]] = {}  # local name -> (module, its name there)
         for node in self.tree.body:
             for n in self._binds(node):
                 self.top.setdefault(n, []).append(node)
             if isinstance(node, ast.Import):
                 for a in node.names:
                     self.imports[a.asname or a.name.split(".")[0]] = a.name.split(".")[0]
+            elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+                # "from decide import copy_source": the name is decide's, under its own name
+                for a in node.names:
+                    self.reexports[a.asname or a.name] = (node.module, a.name)
 
     @staticmethod
     def _binds(node) -> list[str]:
@@ -333,6 +340,13 @@ def _closure(mods: dict, roots: dict, hdr: str) -> str:
         if (alias, name) in seen:
             continue
         mod = mods[alias]
+        if name not in mod.top and name in mod.reexports and _canon(mod.reexports[name][0]):
+            other, orig = mod.reexports[name]
+            if orig != name:
+                problems.append(f"{MODULES[alias]} imports {orig!r} from {other} as {name!r}")
+            else:
+                want.append((_canon(other), orig))
+            continue
         if name not in mod.top:
             problems.append(f"{name!r} is not defined at the top of {MODULES[alias]}")
             continue
@@ -345,7 +359,7 @@ def _closure(mods: dict, roots: dict, hdr: str) -> str:
                 if isinstance(x, ast.Name) and isinstance(x.ctx, ast.Load):
                     if x.id in local:
                         continue                 # (a function's own variable: "marks = {}")
-                    if x.id in mod.top:
+                    if x.id in mod.top or (x.id in mod.reexports and _canon(mod.reexports[x.id][0])):
                         want.append((alias, x.id))
                     elif x.id in mod.imports:
                         target = mod.imports[x.id]
